@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "a16dcd1c-697c-4cf2-bcc7-8a3deca51b26",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-netflix-youtube-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/netflix-youtube.html",
+  "specification": {
+    "sha256": "482e1f6c4a2cc54afc1719776c3b8024faca6b72cd6aa8dd21775b9b51e36899",
+    "bytes": 6663
+  },
+  "artifact": {
+    "sha256": "9fa1d74f8aaad084a53db61c1d18af14139e34cb9e67554b7bbd1cb5327d5a67",
+    "bytes": 829178
+  }
+}

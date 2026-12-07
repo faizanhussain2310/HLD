@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hotstar live streaming · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🏏 Hotstar live</div>
+  <a class="notes" href="hotstar-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>65M people watch one wicket.<br>The play button never breaks.</h1>
+  <p>Video bytes never touch your servers. The round is about <b>splitting the data plane from the control plane</b> and surviving a spike you can see coming.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>CDN offload + predictive scaling</b></span><span class="pill">🧭 pairs with: netflix-youtube · zoom</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Stream a cricket match live to 65M people at once, start in under 3s, never fully go down."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="📺">Live stream + replay from the toss</li><li data-i="📶">Adaptive bitrate: quality follows your network</li><li data-i="🎫">Subscription + device limit + geo check</li><li data-i="👀">Scorecard + "65.2M watching" counter</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="▶️"><b>Play button is sacred</b>: zero full outage</li><li data-i="⚡">Startup &lt; 3s</li><li data-i="🌊">Absorb +500K new viewers / min on a wicket</li><li data-i="🕰️">15–30s behind live is fine</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="🧠">Recommendations (first thing we shed)</li><li data-i="💬">Live chat (separate websocket design)</li><li data-i="📡">WebRTC (costs per viewer, CDN can't serve it)</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">How far behind the stadium can viewers be?</div><div class="b">15–30s with standard HLS. Cricket is fine with that. Betting-grade latency (LL-HLS) is a per-event choice.</div></div></div>
+    <div class="flip"><div><div class="f">Do we know when the spike comes?</div><div class="b"><b>Yes.</b> Matches are scheduled. So we scale <b>before</b>, not in reaction.</div></div></div>
+    <div class="flip"><div><div class="f">Must the viewer count be exact?</div><div class="b">No. "65.2M watching" is approximate by design. Fresh beats exact.</div></div></div>
+    <div class="flip"><div><div class="f">Subscription ends mid-match?</div><div class="b">Let the match finish until the next URL refresh. Never ruin a match someone paid for. Hard cut only for fraud.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: bandwidth and boot time, not storage</h2>
+  <p class="sub">Drag the sliders. Storage per match costs a few dollars. The red cards are what limit you.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    <b>90 seconds</b> to boot a server vs <b>60 seconds</b> for the wicket spike to arrive and settle. Reactive autoscaling finishes after the moment is over. So we <b>pre-warm hours before</b>, ladder-provisioned per projected million viewers, with a ~2M standing buffer.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Three kinds of data, three budgets. <b>Video</b> is files (object store + CDN). <b>Money</b> (subscriptions) needs a real DB. <b>Live signals</b> (sessions, heartbeats, counts) are huge, fast and fine to lose a bit of. That is why there are six "tables" across four stores.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/hotstar.html" title="hotstar architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/hotstar.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one viewer, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what's in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two at once, one key</h2>
+  <p class="sub">Step through tick by tick and watch the shared thing in the middle.</p>
+  <span class="k">Race 1: two devices pressing play on the last free stream slot</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: 200 edges missing the same new segment at once</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🎬</span><b>Encode once</b> into a 6-rung ladder. Players pick their own rung. Viewer #65,000,001 costs zero server work.</div>
+    <div><span>☁️</span><b>Data plane ≠ control plane.</b> APIs run once per session; the CDN serves segments for hours.</div>
+    <div><span>🛡️</span><b>Origin shield + request collapsing</b>: 200 edge misses become one origin read.</div>
+    <div><span>📅</span><b>Pre-warm</b>: 90s boot can't beat a 60s spike. Scale on concurrency, not CPU.</div>
+    <div><span>🔀</span><b>Multi-CDN</b> with health-based failover in &lt;20s (the PhonePe layer I built).</div>
+    <div><span>🧯</span><b>Panic mode</b>: jittered backoff, shed recs then homepage. Never the play button.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Video never touches my servers: encode once, serve from a multi-CDN, adapt on the device. APIs only run at session start: entitlement from Redis, a signed URL, done. Traffic is scheduled, so scaling is predictive, keyed on concurrency with a standing buffer. An origin shield collapses edge misses. Degradation is designed: everything can break except the play button. And the viewer count is a HyperLogLog, because fresh beats exact."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "conc", label: "Peak concurrent viewers", min: 5e6, max: 100e6, step: 5e6, value: 65e6, fmt },
+    { id: "mbps", label: "Average bitrate per viewer", min: 1, max: 8, step: .5, value: 3, fmt: x => x + " Mbps" },
+    { id: "hit", label: "CDN edge cache hit ratio", min: 80, max: 99.9, step: .1, value: 90, fmt: x => x + "%" },
+    { id: "spike", label: "New viewers / min on a wicket", min: 100e3, max: 2e6, step: 100e3, value: 500e3, fmt },
+    { id: "boot", label: "Seconds to boot new pods", min: 30, max: 180, step: 10, value: 90, fmt: x => x + "s" },
+    { id: "buf", label: "Standing buffer (pre-warmed spare)", min: 0, max: 5e6, step: 5e5, value: 2e6, fmt },
+  ],
+  compute: v => {
+    const tbps = v.conc * v.mbps / 1e6, miss = tbps * (1 - v.hit / 100), starts = v.spike / 60, during = v.spike * v.boot / 60;
+    return [
+      { v: tbps.toFixed(0) + " Tbps", l: "edge egress", h: "a country's internet. Must be multi-CDN", pct: tbps / 3, hot: tbps > 50 },
+      { v: miss.toFixed(1) + " Tbps", l: "to origin with no shield", h: miss > 1 ? "🔥 origin melts → add a shield" : "ok", pct: miss * 10, hot: miss > 1 },
+      { v: "~6", l: "origin reads per new segment", h: "with shield + request collapsing", hot: false },
+      { v: fmt(starts) + "/s", l: "session starts at a wicket", h: "control plane load: auth + entitlement + sign URL" },
+      { v: fmt(during), l: "arrive before new pods boot", h: during > v.buf ? "🔥 more than the buffer → rejected starts" : "buffer covers it", pct: during / v.buf * 100, hot: during > v.buf },
+      { v: "~100 GB", l: "storage per match", h: "boring" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Object store (S3)", verdict: "yes", tag: "VIDEO", why: "Segments and manifests are immutable files. Cheap, durable, and the CDN pulls from it. It only ever serves a <b>trickle of new segments</b>, never viewers." },
+    { name: "PostgreSQL", verdict: "yes", tag: "MONEY", why: "Subscriptions and payments need transactions and constraints. Small table, low write rate. The source of truth for who paid." },
+    { name: "Redis", verdict: "side", tag: "HOT PATH", why: "Entitlement cache (checked once per session start), the device-limit set and HyperLogLog viewer counts. Millions of reads/s in memory." },
+    { name: "Cassandra / ScyllaDB", verdict: "side", tag: "SESSIONS", why: "Playback sessions and watch history: huge write volume, simple key lookups, no joins. Losing a row only loses a 'resume' point." },
+    { name: "Kafka", verdict: "side", tag: "HEARTBEATS", why: "Every player sends a heartbeat every ~30s. Kafka absorbs ~2M msgs/s and feeds the counter and the autoscaler." },
+    { name: "Postgres for heartbeats", verdict: "no", tag: "NO", why: "65M rows updated every 30s through one primary, with row locks. It would melt. Wrong tool for approximate, throwaway data." },
+  ],
+  tables: [
+    { name: "subscriptions", store: "PG", short: "who paid", purpose: "One row per user plan. The <b>truth</b> for entitlement. Redis caches it; this table is what billing writes.",
+      cols: [["user_id", "BIGINT", "", "PK"], ["plan", "ENUM", "free · mobile · super · premium"], ["max_streams", "SMALLINT", "device limit for the plan", "CHECK"], ["valid_until", "TIMESTAMPTZ", ""], ["region", "CHAR(2)", "for geo rights"]],
+      rows: [["user_id", "plan", "max_streams", "valid_until"], ["ravi", "premium", "4", "2026-12-31"], ["meena", "mobile", "1", "2026-10-20"]],
+      note: "Tiny and read-light: reads go to Redis. Writes come from billing only. Index on <code>valid_until</code> for expiry jobs." },
+    { name: "ent:{user}", store: "Redis", short: "entitlement cache", purpose: "Copy of the plan for the session-start check. Read once per play, <b>not per segment</b>.",
+      cols: [["key", "ent:ravi", ""], ["value", "{plan, max_streams, valid_until, region}", ""], ["TTL", "1h", "billing also deletes it on change"]],
+      note: "If Redis is down, fall back to the plan claim signed inside the user's JWT. Never block a paid user's play button on a cache." },
+    { name: "streams:{user}", store: "Redis", short: "device limit", purpose: "A set of live session ids. A session stays only while its heartbeats keep coming.",
+      cols: [["key", "streams:ravi", ""], ["members", "sess_a1, sess_b7", "one per playing device"], ["expiry", "per-member score = last heartbeat", "sweep members older than 90s"]],
+      note: "Use a sorted set (score = last heartbeat time) and a Lua script to check-and-add atomically. See Race 1." },
+    { name: "playback_sessions", store: "Cassandra", short: "one row per play", purpose: "Who watched what, on which device and CDN, and how far. Feeds resume and quality analytics.",
+      cols: [["user_id", "BIGINT", "partition key", "PK"], ["session_id", "TIMEUUID", "clustering key", "PK"], ["match_id", "TEXT", ""], ["cdn", "TEXT", "akamai · cloudfront · cloudflare"], ["last_pos", "INT", "seconds"]],
+      rows: [["user_id", "session_id", "match", "cdn", "last_pos"], ["ravi", "sess_a1", "ind-aus-final", "cloudflare", "5412"]],
+      note: "Partition by user so 'my sessions' is one read. Never JOIN this against 65M live rows." },
+    { name: "hll:watching:{match}:{min}", store: "Redis", short: "viewer counter", purpose: "A HyperLogLog per minute. <code>PFADD</code> each heartbeat's user id, <code>PFCOUNT</code> for '65.2M watching'.",
+      cols: [["key", "hll:watching:ind-aus:1932", ""], ["size", "~12 KB", "for millions of users"], ["error", "~0.8%", "nobody sees the last digits"]],
+      note: "The same number drives the autoscaler. Fresh and approximate beats exact and late." },
+    { name: "hls/{match}/{rung}/seg_N.ts", store: "S3", short: "the video", purpose: "Not a table: the object layout. 6 rungs (4K…360p) × one 4s segment each. Plus a live manifest per rung, rewritten every segment.",
+      cols: [["path", "hls/ind-aus/720p/seg_1200.ts", "immutable once written"], ["manifest", "hls/ind-aus/720p/live.m3u8", "always ends at the newest segment"], ["Cache-Control", "segments: long · manifest: 2s", ""]],
+      note: "Segments never change, so the CDN can cache them forever. Only the manifest has a short TTL." },
+  ],
+});
+
+/* ───── journey ───── */
+const PH = "📱 Ravi's phone", R = "⚡ Redis", S3 = "🗄️ Origin", SH = "🛡️ Shield", CD = "☁️ Edge (Nagpur)", CT = "📊 Counter", FL = "🏗️ Fleet";
+SD.journey(document.getElementById("journey"), {
+  key: "hotstar",
+  hops: [
+    { id: "app", icon: "📱", name: "Ravi's player", sub: "ABR on device", type: "client", about: {
+        what: "The app. It asks for a playback ticket once, then <b>downloads 4s video files one by one</b> from the CDN. After each file it measures its speed and picks the next quality rung.",
+        why: "Adaptation on the device means the server does zero work per viewer. 6 encodes serve 65M people.",
+        fails: "Network drops: it shifts down fast (blur beats freeze), climbs back slowly. Server overloaded: it retries with backoff and <b>random jitter</b>, so 65M phones don't retry in one wave.",
+        analogy: "A driver who checks traffic every few seconds and changes lanes on their own. No central controller." } },
+    { id: "gw", icon: "🚪", name: "API Gateway", sub: "auth · panic mode", type: "service", about: {
+        what: "The front door for <b>control-plane</b> calls only: login, play, scorecard. It checks the JWT by its signature (no DB call) and rate limits.",
+        why: "Video never goes through it. It handles a burst of session starts, not a river of segments.",
+        fails: "Under overload it enters <b>panic mode</b>: shed recommendations, then the rich homepage, then social. The play endpoint is never shed.",
+        analogy: "A stadium gate. It checks tickets once. It doesn't follow you to your seat." } },
+    { id: "ent", icon: "⚡", name: "Entitlement", sub: "Redis", type: "cache", about: {
+        what: "Redis answers <b>\"is Ravi subscribed, from India, and under his device limit?\"</b> in about 1ms.",
+        why: "8K session starts a second at a wicket. Postgres would buckle; Redis shrugs. It runs once per session, not per segment.",
+        fails: "Redis down → trust the plan claim signed inside the JWT (fail open for paid users). Device limits are skipped for a minute. A paying fan never sees an error.",
+        analogy: "The bouncer's guest list. The real contract is in the office (Postgres)." } },
+    { id: "play", icon: "🎫", name: "Playback API", sub: "signs CDN URL", type: "service", about: {
+        what: "Picks the best CDN for this user (region, ISP, health, cost) and returns a <b>signed URL</b> that expires in ~2h.",
+        why: "The CDN can't check subscriptions. It serves anyone holding a valid signature. So we check once, then hand over a ticket.",
+        fails: "Stateless pods. A crash means the app retries on another pod and gets a fresh URL. Signing is pure math, so a retry is safe.",
+        analogy: "The box office. It prints your ticket; after that the usher (CDN) just checks the stamp." } },
+    { id: "cdn", icon: "☁️", name: "Multi-CDN edge", sub: "Akamai · CF · Cloudflare", type: "special", about: {
+        what: "Thousands of edge servers near users. They serve the segment files. <b>This is the data plane</b>: 100+ Tbps, for hours.",
+        why: "No single vendor can carry a final alone or be its single point of failure. Three vendors = capacity and redundancy.",
+        fails: "A vendor degrades: health telemetry spots it, new sessions get routed elsewhere, players retry <b>connection failures only</b>. Under 20s. I built this layer at PhonePe.",
+        analogy: "Three courier companies. If one has a strike, parcels go with the other two." } },
+    { id: "shield", icon: "🛡️", name: "Origin shield", sub: "collapses misses", type: "cache", about: {
+        what: "One shared cache between all edges and the origin. When a new segment appears, <b>200 edges miss at once</b>; the shield turns that into one origin read.",
+        why: "Without it, every new 4s segment hits origin ~200 times × 6 rungs. With it, about 6 reads.",
+        fails: "Shield node dies → edges fail over to a second shield region. Origin sees a brief bump, then calm.",
+        analogy: "One person goes to the warehouse and photocopies for the whole office." } },
+    { id: "origin", icon: "🗄️", name: "Origin store", sub: "S3 segments", type: "db", about: {
+        what: "Object storage holding the segments and the live manifest. It only serves a <b>trickle of brand-new files</b> to the shield.",
+        why: "Files are immutable and cheap to store. A whole match is ~100 GB. Storage is never the problem.",
+        fails: "Replicated across zones. If a write fails, the encoder retries the same path; the manifest only points to segments that exist.",
+        analogy: "The printing press. Only the distributors visit it, never the readers." } },
+    { id: "enc", icon: "🎬", name: "Encoder", sub: "6-rung ladder", type: "workers", about: {
+        what: "Takes the one stadium feed and makes <b>6 versions</b> (4K down to 360p), cut into 4s segments, plus a manifest.",
+        why: "Encode cost depends on rungs, not viewers. 6 encodes for 1 viewer or 65M.",
+        fails: "Runs <b>two pipelines in two zones</b> (hot standby). If the main one dies, the standby's segments are used. Viewers see maybe one blip.",
+        analogy: "A print shop making 6 sizes of the same poster." } },
+    { id: "hb", icon: "💓", name: "Heartbeats → HLL", sub: "Kafka · counter", type: "queue", about: {
+        what: "Every player pings every ~30s. Kafka carries ~2M msgs/s; a consumer does <code>PFADD</code> into a HyperLogLog. Out comes \"65.2M watching\".",
+        why: "Counting exact distinct users at this scale is costly and slow. HLL: ~12 KB, ~0.8% error, always fresh.",
+        fails: "Kafka lag → the counter freezes for a bit. Video is unaffected. The autoscaler falls back to the gateway's session-start rate.",
+        analogy: "Estimating a stadium crowd from a sample of seats. Close enough, instantly." } },
+    { id: "scale", icon: "🏗️", name: "Autoscaler", sub: "pre-warm + buffer", type: "workers", about: {
+        what: "Provisions the control-plane fleet <b>hours before</b> the match, in steps per projected million viewers, plus a ~2M spare buffer. It then scales on concurrency.",
+        why: "Pods take ~90s to boot; a wicket spike lands in ~60s. Reacting is too late. Concurrency rises <b>before</b> CPU does, so it's the better signal.",
+        fails: "Spike bigger than planned: the buffer absorbs the first hit while new pods boot. Overload → panic mode at the gateway.",
+        analogy: "Turning on the AC before the guests arrive, not after the party is sweating." } },
+  ],
+  initial: {
+    [PH + " › screen"]: "home screen",
+    [PH + " › ticket"]: "none",
+    [R + " › ent:ravi"]: "premium · 1/4 streams",
+    [S3 + " › latest segment"]: "#1199",
+    [SH + " › seg #1200"]: "empty",
+    [CD + " › seg #1200"]: "empty",
+    [CT + " › watching"]: "≈20.0M",
+    [FL + " › capacity"]: "baseline 2M",
+  },
+  happy: [
+    /*0*/ { hop: "scale", text: "2 hours before the final, the autoscaler pre-warms for a projected 50M viewers <b>+ 2M buffer</b>.", set: { [FL + " › capacity"]: "52M ready" } },
+    /*1*/ { hop: "enc", text: "The stadium feed is encoded into <b>6 rungs</b>. Segment #1200 (4s) is ready at every rung." },
+    /*2*/ { hop: "origin", text: "Segments land in S3. The live manifest is rewritten to end at #1200.", set: { [S3 + " › latest segment"]: "#1200 × 6 rungs" } },
+    /*3*/ { hop: "app", text: "Ravi in Nagpur, on Jio, taps <b>Play IND vs AUS</b>.", set: { [PH + " › screen"]: "⏳ loading" } },
+    /*4*/ { hop: "gw", text: "Gateway checks Ravi's JWT <b>by signature</b> (no DB call) and the rate limit. Pass." },
+    /*5*/ { hop: "ent", text: "Redis: premium, region IN, 1 of 4 streams in use. Add this session.", set: { [R + " › ent:ravi"]: "premium · 2/4 streams" } },
+    /*6*/ { hop: "play", text: "Playback API picks <b>Cloudflare</b> for Nagpur/Jio today and signs a URL valid for 2h.", set: { [PH + " › ticket"]: "signed URL · Cloudflare · 2h" } },
+    /*7*/ { hop: "cdn", text: "Nagpur edge asks for segment #1200 at 480p. It's brand new: <b>edge miss</b>. Ask the shield." },
+    /*8*/ { hop: "shield", text: "Mumbai edge already pulled it, so the shield has it: <b>hit</b>. Origin is not touched.", set: { [SH + " › seg #1200"]: "cached ✓", [CD + " › seg #1200"]: "cached ✓" } },
+    /*9*/ { hop: "app", text: "Video starts in ~2s, <b>15s behind live</b>, at 480p as a speed test. Downloads are fast, so it climbs to 720p.", set: { [PH + " › screen"]: "▶ 720p · 15s behind" } },
+    /*10*/{ hop: "hb", text: "Every 30s Ravi's player sends a heartbeat. <code>PFADD</code> into this minute's HyperLogLog.", set: { [CT + " › watching"]: "≈20.0M (+Ravi)" } },
+    /*11*/{ hop: "scale", text: "🏏 <b>Wicket!</b> +500K viewers a minute. The 2M buffer is already warm. The autoscaler, keyed on concurrency, adds more steps.", set: { [CT + " › watching"]: "≈21.5M", [FL + " › capacity"]: "56M ready" } },
+    /*12*/{ hop: "cdn", text: "For the next 3 hours Ravi only talks to the CDN. <b>Zero calls to our servers</b> per segment." },
+  ],
+  failures: [
+    { id: "encdown", hop: "enc", title: "Encoder crashes", at: 1, resume: 2, steps: [
+      { hop: "enc", kind: "bad", text: "The main encoder pod dies mid-segment. Segment #1200 is half-made.", set: { "down:enc": true } },
+      { hop: "enc", kind: "fix", text: "The <b>hot standby pipeline</b> in another zone is encoding the same feed. Its #1200 is used instead.", set: { "down:enc": false } },
+      { hop: "origin", kind: "info", text: "The manifest only lists segments that fully exist, so players never fetch a broken file ↓" },
+    ]},
+    { id: "panic", hop: "gw", title: "Gateway overload (panic mode)", at: 4, resume: 5, steps: [
+      { hop: "gw", kind: "bad", text: "Toss time: session starts double. Gateway returns <b>503 + Retry-After</b>.", set: { "down:gw": true } },
+      { hop: "app", kind: "retry", text: "Ravi's app retries after 1s, 2s, 4s <b>plus random jitter</b>. Without jitter, 65M phones retry together: a self-made DDoS." },
+      { hop: "gw", kind: "fix", text: "Panic mode sheds recommendations and the rich homepage. <b>Play is never shed.</b> Ravi's retry gets through.", set: { "down:gw": false } },
+    ]},
+    { id: "redisdown", hop: "ent", title: "Redis entitlement down", at: 5, resume: 6, steps: [
+      { hop: "ent", kind: "bad", text: "The Redis shard holding <code>ent:ravi</code> is failing over.", set: { "down:ent": true, [R + " › ent:ravi"]: "unreachable" } },
+      { hop: "ent", kind: "fix", text: "Fall back to the <b>plan claim signed inside Ravi's JWT</b>: premium until Dec. Fail open for paid users; skip the device check briefly." },
+      { hop: "ent", kind: "info", text: "Redis is back in ~20s and reloads from Postgres. Flow continues ↓", set: { "down:ent": false, [R + " › ent:ravi"]: "premium · 2/4 streams" } },
+    ]},
+    { id: "expired", hop: "ent", title: "Not subscribed", at: 5, steps: [
+      { hop: "ent", kind: "bad", text: "Ravi's plan expired yesterday. Entitlement says <b>free</b>.", set: { [R + " › ent:ravi"]: "free · plan expired" } },
+      { hop: "play", kind: "info", text: "No signed URL is made. Without one, the CDN won't serve a single segment." },
+      { hop: "app", kind: "fix", text: "Ravi sees the subscribe screen. Nothing to undo: we stopped before any ticket.", set: { [PH + " › screen"]: "🔒 Subscribe to watch" } },
+    ]},
+    { id: "playcrash", hop: "play", title: "Playback API pod dies", at: 6, resume: 7, steps: [
+      { hop: "play", kind: "bad", text: "The pod crashes before replying. Ravi's app gets a connection reset.", set: { "down:play": true } },
+      { hop: "app", kind: "retry", text: "App retries the same play request. The load balancer sends it to a healthy pod." },
+      { hop: "play", kind: "fix", text: "A fresh signed URL. Signing is pure math, so a duplicate ticket is harmless.", set: { "down:play": false, [PH + " › ticket"]: "signed URL · Cloudflare · 2h" } },
+    ]},
+    { id: "cdndown", hop: "cdn", title: "CDN vendor degrades mid-final", at: 7, resume: 8, steps: [
+      { hop: "cdn", kind: "bad", text: "Cloudflare starts timing out in central India. Ravi's segment request hangs.", set: { "down:cdn": true } },
+      { hop: "app", kind: "retry", text: "The player retries <b>connection failures only</b>, never mid-download, on the backup CDN URL in the manifest." },
+      { hop: "play", kind: "fix", text: "Health telemetry flags Cloudflare. New and retrying sessions go to <b>CloudFront</b>. Fully shifted in &lt;20s. (The PhonePe failover layer.)", set: { [PH + " › ticket"]: "signed URL · CloudFront · 2h" } },
+      { hop: "cdn", kind: "info", text: "The other two vendors absorb the traffic. This is why multi-CDN exists ↓", set: { "down:cdn": false } },
+    ]},
+    { id: "shielddown", hop: "shield", title: "Origin shield dies", at: 8, resume: 9, steps: [
+      { hop: "shield", kind: "bad", text: "The Mumbai shield node dies. 200 edges miss on #1200 and head for origin.", set: { "down:shield": true } },
+      { hop: "origin", kind: "retry", text: "Origin sees a brief bump of reads. It's S3, so it copes, but this can't last." },
+      { hop: "shield", kind: "fix", text: "Edges fail over to the <b>Chennai shield</b>, which collapses the misses into one read.", set: { "down:shield": false, [SH + " › seg #1200"]: "cached ✓ (Chennai)", [CD + " › seg #1200"]: "cached ✓" } },
+    ]},
+    { id: "originslow", hop: "origin", title: "Origin write fails", at: 2, resume: 3, steps: [
+      { hop: "origin", kind: "bad", text: "S3 returns 503 on the write of #1200 at 720p.", set: { "down:origin": true } },
+      { hop: "enc", kind: "retry", text: "Encoder retries the <b>same path</b> with backoff. Same file, same name, so a double write is harmless." },
+      { hop: "origin", kind: "fix", text: "Write succeeds. Only then is the manifest updated.", set: { "down:origin": false, [S3 + " › latest segment"]: "#1200 × 6 rungs" } },
+    ]},
+    { id: "tunnel", hop: "app", title: "Ravi's network collapses", at: 9, resume: 10, steps: [
+      { hop: "app", kind: "bad", text: "Ravi's bus enters a flyover underpass. Speed drops from 5 to 0.8 Mbps. The buffer starts draining.", set: { [PH + " › screen"]: "▶ 720p · buffer draining" } },
+      { hop: "app", kind: "retry", text: "ABR <b>shifts down fast</b> to 360p. Blur beats a frozen screen.", set: { [PH + " › screen"]: "▶ 360p" } },
+      { hop: "app", kind: "fix", text: "Signal returns. ABR <b>climbs back slowly</b>, one rung at a time, so it doesn't flip-flop.", set: { [PH + " › screen"]: "▶ 720p · 15s behind" } },
+    ]},
+    { id: "hblag", hop: "hb", title: "Heartbeat pipeline lags", at: 10, resume: 11, steps: [
+      { hop: "hb", kind: "bad", text: "Kafka consumers fall 2 minutes behind. The counter freezes.", set: { "down:hb": true, [CT + " › watching"]: "≈20.0M (stale)" } },
+      { hop: "scale", kind: "info", text: "Video is untouched. The autoscaler switches to the gateway's <b>session-start rate</b> as its signal." },
+      { hop: "hb", kind: "fix", text: "Consumers scale out and catch up. Old minutes are skipped; only the fresh count matters.", set: { "down:hb": false, [CT + " › watching"]: "≈20.0M (+Ravi)" } },
+    ]},
+    { id: "bigwicket", hop: "scale", title: "Spike bigger than planned", at: 11, resume: 12, steps: [
+      { hop: "scale", kind: "bad", text: "Kohli is out. <b>+3M a minute</b>, far above the plan. Demand heads past 52M.", set: { [CT + " › watching"]: "≈51M and rising" } },
+      { hop: "scale", kind: "info", text: "The <b>2M buffer</b> takes the first hit. Reactive CPU scaling would only start now and finish 90s too late." },
+      { hop: "gw", kind: "retry", text: "A few session starts get 503; their apps back off with jitter and retry." },
+      { hop: "scale", kind: "fix", text: "Concurrency-keyed scaling started early. New pods are warm before the buffer runs out.", set: { [FL + " › capacity"]: "60M ready", [CT + " › watching"]: "≈54M" } },
+    ]},
+    { id: "urlexpiry", hop: "play", title: "Signed URL expires mid-match", at: 12, steps: [
+      { hop: "cdn", kind: "bad", text: "2 hours in, the CDN returns <b>403</b>: Ravi's signature has expired." },
+      { hop: "app", kind: "retry", text: "The player silently calls the Playback API for a new URL, using its refresh token." },
+      { hop: "play", kind: "fix", text: "New URL, valid 2 more hours. The buffer covered the gap; Ravi saw nothing.", set: { [PH + " › ticket"]: "signed URL · Cloudflare · renewed" } },
+      { hop: "ent", kind: "info", text: "This refresh is also where an ended subscription would show a paywall. Never mid-segment." },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Ravi's plan allows <b>4 streams</b>. 3 are playing. His TV and his laptop press Play at the same instant. <b>Only one should get the last slot.</b>",
+  lanes: { a: "📺 TV: press play", b: "💻 Laptop: press play" },
+  row: "Redis · streams:ravi", initial: { streams: "3", limit: "4", lock: null },
+  strategies: [
+    { name: "Read count → check → add", tag: "bad", steps: [
+      { lane: "a", text: "<code>SCARD streams:ravi</code> → 3" },
+      { lane: "b", text: "<code>SCARD streams:ravi</code> → 3" },
+      { lane: "a", kind: "ok", text: "3 &lt; 4 ✓ → <code>SADD sess_tv</code>", set: { streams: "4" } },
+      { lane: "b", kind: "bad", text: "3 &lt; 4 ✓ <b>(stale)</b> → <code>SADD sess_laptop</code>", set: { streams: "5 😱" } },
+    ], verdict: "💥 <b>5 streams on a 4-stream plan.</b> The gap between read and write let both through. Password sharing loves this bug." },
+    { name: "INCR, then undo if over", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>INCR count:ravi</code> → 4. ≤ 4 ✓ play", set: { streams: "4" } },
+      { lane: "b", text: "<code>INCR count:ravi</code> → 5", set: { streams: "5" } },
+      { lane: "b", kind: "retry", text: "5 &gt; 4 → <code>DECR</code> → \"Too many devices\"", set: { streams: "4" } },
+    ], verdict: "✅ Correct: INCR is atomic. <b>But</b> a counter can't tell which device left. A crashed TV never sends DECR, so the slot leaks forever." },
+    { name: "Lua: check + add, heartbeat expiry", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Lua script runs alone: drop members with heartbeat &gt; 90s old, <code>ZCARD</code> = 3 &lt; 4 → <code>ZADD sess_tv now</code>", set: { streams: "4", lock: "📺 TV (µs)" } },
+      { lane: "b", kind: "retry", text: "Same script waits µs (Redis runs one script at a time)", set: { lock: null } },
+      { lane: "b", kind: "ok", text: "<code>ZCARD</code> = 4 → reject \"Too many devices\"", set: { lock: "💻 laptop (µs)" } },
+      { lane: "b", text: "Later: a phone stops sending heartbeats → it ages out → the laptop can play", set: { streams: "3", lock: null } },
+    ], verdict: "🏆 <b>Check and add in one atomic step</b>, and slots free themselves when heartbeats stop. No leaks, no locks held across network calls." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Segment #1201 was just written. The Mumbai and Delhi edges both miss on it in the same millisecond. Multiply by 200 edges and 6 rungs, every 4 seconds.",
+  lanes: { a: "☁️ Mumbai edge", b: "☁️ Delhi edge" },
+  row: "segment #1201", initial: { "origin reads": "0", shield: "empty", "in flight": null },
+  strategies: [
+    { name: "Edges pull origin directly", tag: "bad", steps: [
+      { lane: "a", text: "Miss → <code>GET origin/seg_1201</code>", set: { "origin reads": "1" } },
+      { lane: "b", kind: "bad", text: "Miss → <code>GET origin/seg_1201</code>", set: { "origin reads": "2" } },
+      { lane: "b", kind: "bad", text: "…198 more edges do the same", set: { "origin reads": "200 😱" } },
+    ], verdict: "💥 <b>200 reads per segment per rung</b>, every 4s. A thundering herd on origin at every new segment." },
+    { name: "Shield cache, no collapsing", tag: "good", steps: [
+      { lane: "a", text: "Miss → shield → shield misses → origin", set: { "origin reads": "1" } },
+      { lane: "b", kind: "retry", text: "Same instant → shield <b>still empty</b> → origin", set: { "origin reads": "2" } },
+      { lane: "a", kind: "ok", text: "Shield stores #1201", set: { shield: "cached ✓" } },
+      { lane: "b", kind: "ok", text: "Edges arriving later hit the shield" },
+    ], verdict: "✅ Much better. <b>But</b> the first few milliseconds still leak a burst to origin, because the shield is empty while the first fetch is in flight." },
+    { name: "Shield + request collapsing", tag: "great", steps: [
+      { lane: "a", text: "Miss → shield: no copy, nobody fetching → <b>I fetch</b>", set: { "in flight": "Mumbai's fetch", "origin reads": "1" } },
+      { lane: "b", kind: "retry", text: "Miss → shield: a fetch is in flight → <b>wait on it</b>" },
+      { lane: "a", kind: "ok", text: "Origin replies → shield caches → answers both", set: { shield: "cached ✓", "in flight": null } },
+      { lane: "b", kind: "ok", text: "Delhi gets the same bytes. Origin reads: still 1" },
+    ], verdict: "🏆 <b>One origin read per segment per rung</b>, however many edges miss. 65M viewers become single-digit origin reads. Volunteer this unprompted." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🏏 Wicket spike", bad: "CPU-based reactive autoscaling. It takes 90s to boot; the spike is over in 60s.", good: "Pre-warm before the match. Works, but one fixed size wastes money or runs short.", great: "<b>Ladder-provision per projected million viewers</b> + a 2M buffer, then scale on <b>concurrency</b> (leading), not CPU (lagging)." },
+  { name: "🛡️ Origin load", bad: "Edges pull from origin. 200 misses per new segment.", good: "Origin shield: one shared cache in front of origin.", great: "Shield <b>+ request collapsing</b>: one in-flight fetch, everyone else waits on it. Single-digit origin reads." },
+  { name: "🔀 CDN outage", bad: "One CDN vendor. Its bad day is your outage.", good: "Two CDNs with a manual switch. Takes minutes and a human.", great: "<b>Multi-CDN + per-user routing on health and cost</b>, connection-scoped retries, &lt;20s failover. I built this at PhonePe." },
+  { name: "🧯 Overload", bad: "Clients retry instantly. Synchronized waves DDoS your own servers.", good: "Exponential backoff. Better, but phones still retry in lockstep.", great: "<b>Backoff + jitter</b>, and shed tiers in order: recs → rich home → social. The play button is never on the list." },
+  { name: "👀 Viewer count", bad: "<code>COUNT(DISTINCT)</code> on a sessions table. Melts the DB.", good: "Redis set of user ids. Exact, but gigabytes of memory.", great: "<b>HyperLogLog</b> per minute: ~12 KB, ~0.8% error. The same number feeds the autoscaler." },
+  { name: "⏱ Latency", bad: "WebRTC for everyone. A server connection per viewer, and CDNs can't cache it.", good: "Standard HLS. Cacheable, 15–30s behind live.", great: "<b>Pick per event</b>: HLS for cricket, LL-HLS (smaller parts, less cacheable) when seconds matter." },
+]);
+</script>
+</body>
+</html>

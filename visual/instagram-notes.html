@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design Instagram — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  /* ── architecture diagram ── */
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-lane:last-child { margin-bottom: 0; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 190px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.cdn { border-color: var(--cyan); }
+  .node.cdn .tag { background: rgba(57,210,224,.15); color: var(--cyan); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  /* ── simulator ── */
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.primary:hover { background: #388bfd; color: #fff; }
+  .btn.celeb { border-color: var(--pink); color: var(--pink); }
+  .btn.celeb:hover { background: rgba(247,120,186,.12); }
+  .btn.storybtn { border-color: var(--amber); color: var(--amber); }
+  .btn.storybtn:hover { background: rgba(210,153,34,.12); }
+  .btn.view { border-color: var(--cyan); color: var(--cyan); }
+  .btn.view:hover { background: rgba(57,210,224,.12); }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .sim-readout { margin-top: 12px; font-family: monospace; font-size: .78rem; color: var(--muted); min-height: 20px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+  .sim-source { text-align: center; padding: 6px 14px; border-radius: 8px; display: inline-block; font-size: .84rem; font-weight: 600; }
+  .sim-source.normal { background: rgba(88,166,255,.15); border: 1px solid var(--blue); color: var(--blue); }
+  .sim-source.celebrity { background: rgba(247,120,186,.15); border: 1px solid var(--pink); color: var(--pink); }
+  .sim-source.storysrc { background: rgba(210,153,34,.15); border: 1px solid var(--amber); color: var(--amber); }
+  .src-wrap { text-align: center; }
+
+  .fan-lines { position: relative; height: 150px; margin-top: 8px; }
+  .fan-target {
+    position: absolute; font-size: .68rem; font-family: monospace; padding: 4px 9px;
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+    transition: all .4s; opacity: 0; white-space: nowrap;
+  }
+  .fan-target.pop { opacity: 1; border-color: var(--green); }
+  .fan-target.skip { opacity: .4; }
+
+  .ig-engines { margin-top: 4px; }
+  .ig-panel { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .ig-panel-h { font-size: .8rem; margin-bottom: 8px; color: var(--muted); }
+  .ig-panel-h b { color: var(--text); }
+  .push-tag { color: var(--blue); font-family: monospace; font-weight: 700; }
+  .pull-tag { color: var(--amber); font-family: monospace; font-weight: 700; }
+  .ig-counter { font-family: monospace; font-size: .78rem; color: var(--green); min-height: 18px; margin-top: 4px; }
+  .ig-rank { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; }
+  .ig-rank-row { display: flex; align-items: center; gap: 8px; }
+  .lane-label { font-size: .6rem; font-family: monospace; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; width: 88px; flex-shrink: 0; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    font-size: .68rem; font-family: monospace; padding: 4px 8px; background: var(--panel2);
+    border: 1px solid var(--border); border-radius: 6px; color: var(--muted); animation: popin .3s;
+  }
+  .chip.ranked { color: var(--text); border-color: var(--blue); }
+  .chip.ranked .sc { color: var(--blue); opacity: .8; margin-left: 3px; }
+  .chip.mine { border-color: var(--green); color: var(--green); }
+  .ig-rank-arrow { font-size: .68rem; font-family: monospace; color: var(--purple); padding: 6px 0 6px 96px; }
+  @keyframes popin { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+
+  .story-area { min-height: 190px; border: 1px dashed var(--border); border-radius: 8px; padding: 14px; display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; align-content: flex-start; margin-top: 8px; position: relative; }
+  .story-empty { color: var(--muted); font-size: .78rem; font-family: monospace; align-self: center; margin: 0 auto; }
+  .story-stored { color: var(--amber); font-size: .8rem; font-family: monospace; align-self: center; margin: 0 auto; animation: popin .3s; }
+  .waste { font-size: .68rem; font-family: monospace; padding: 4px 9px; background: rgba(248,81,73,.1); border: 1px solid var(--red); border-radius: 6px; color: var(--red); animation: popin .25s; }
+  .ringwrap { text-align: center; animation: popin .35s; }
+  .ringwrap.fresh .ring { box-shadow: 0 0 10px rgba(63,185,80,.4); }
+  .ring { width: 52px; height: 52px; border-radius: 50%; padding: 3px;
+    background: conic-gradient(var(--green) calc(var(--p,100) * 1%), #30363d 0); }
+  .ring .core { width: 100%; height: 100%; border-radius: 50%; background: var(--panel2);
+    display: flex; align-items: center; justify-content: center; font-size: 1.3rem; }
+  .ttl { font-size: .6rem; font-family: monospace; color: var(--muted); margin-top: 4px; }
+  .story-toggle { display: block; margin-top: 10px; font-size: .72rem; font-family: monospace; color: var(--muted); cursor: pointer; }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#est">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#engines">4 · Feed vs Stories</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design Instagram</h1>
+  <p class="lead">Three systems in one: <strong>Twitter's fan-out feed, Netflix's media pipeline, and a two-stage ranker</strong> — the value is composing them, not re-deriving them. Say which prior design each piece is; that sentence alone signals senior pattern-matching.</p>
+  <div class="hero-badges">
+    <span class="badge">45-min round</span>
+    <span class="badge">Core skill: <b>composing known patterns + media pipeline</b></span>
+    <span class="badge">Difficulty: <b>1–2 YOE staple</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — scope deliberately</h2>
+  <p>One-line restatement: <em>"Post photos, scroll a ranked feed, watch stories."</em> Then propose defaults and say what's v2.</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>Post photo/video — filters/crop applied <strong>client-side</strong></li>
+        <li>Home feed — followees + a few suggested, <strong>ranked</strong></li>
+        <li>Like / comment</li>
+        <li>Profile grid</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Stories, Reels → v2 (their shapes are named below)</li>
+        <li>DMs → whatsapp.md machinery, don't re-derive</li>
+        <li>Explore/search → two-stage ranking, name the shape</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Consistency budget — state this early</span>
+    <ul style="margin:0">
+      <li><strong>Feed open &lt; 300ms</strong> — cache-served, always</li>
+      <li><strong>Own post → visible in seconds</strong> (after the media pipeline goes green)</li>
+      <li><strong>Like counts → approximate</strong> ("1.2M" is fine — stale at render anyway)</li>
+      <li><strong>Availability over consistency</strong> — a stale count never beats a dead app</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="est" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — the pipeline dwarfs the uploads</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">2B+</div><div class="d">users</div></div>
+    <div class="stat c2"><div class="n">100M</div><div class="d">posts / day</div></div>
+    <div class="stat c3"><div class="n">1.5B</div><div class="d">likes / day</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c4"><div class="n">600M</div><div class="d">derived images / day (~6 renditions per post)</div></div>
+    <div class="stat c1"><div class="n">230K</div><div class="d">feed reads / sec — all cache-served</div></div>
+    <div class="stat c2"><div class="n">100PB</div><div class="d">≈100B photos × ~1MB (all renditions) — one line, move on</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    Every post spawns <strong>~6 renditions</strong> (thumbnail, grid, full-size, different pixel densities) — <strong>derived assets exceed originals by 10×</strong>. The media pipeline's output dwarfs the uploads, and at 100M posts/day <strong>moderation capacity is a first-class scaling number</strong>, not an afterthought. Meta-adjacent interviewers WILL probe this.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — three lanes, all reused patterns</h2>
+  <p>Draw the happy path first. Each box is a <strong>type of thing</strong> — knowing <em>why</em> each component is that type is the skill. Media path = netflix-youtube.md ingest; fan-out = twitter.md hybrid; ranking = two-stage candidates→ranker.</p>
+
+  <div class="arch">
+    <!-- UPLOAD + MEDIA LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">upload + media · async</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">Poster</div><div class="s">crop/filter applied LOCALLY — never cook images on the hot path</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Object Store</div><div class="s">raw upload lands here, immutable</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">🔧</span><div class="t">Media Pipeline</div><div class="s">derives ~6 renditions + moderation gate (ML pre-screen → human escalation)</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cdn"><span class="icon">🌍</span><div class="t">CDN</div><div class="s">immutable renditions — 90%+ served from the edge</div><span class="tag">CDN</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- METADATA + FANOUT LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">post + fan-out · async</span>
+      <div class="arch-row">
+        <div class="node service"><span class="icon">⚙️</span><div class="t">Post Service</div><div class="s">caption, location, tags → store + event</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Post Store</div><div class="s">TAO-style KV — posts + social graph, looked up by ID</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">📮</span><div class="t">Kafka</div><div class="s">"a post was published" — workers drain at their own pace</div><span class="tag">MESSAGE QUEUE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">🔧</span><div class="t">Fan-out Workers</div><div class="s">twitter.md hybrid: push for normal accounts</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">⚡</span><div class="t">Candidate Pool</div><div class="s">capped Redis list of post_ids — really a candidate pool for the ranker</div><span class="tag">CACHE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- READ LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">read · 230K/s</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">Reader</div><div class="s">opens app, scrolls feed</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">⚙️</span><div class="t">Feed Service</div><div class="s">takes candidates, merges celebrity-tier + suggested posts live</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🧠</span><div class="t">Ranker</div><div class="s">scores candidates — recency is ONE feature among many</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">⚡</span><div class="t">Post Card Cache</div><div class="s">hydrated cards by ID — batch fetch, ~99% hits</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cdn"><span class="icon">🌍</span><div class="t">Feed renders</div><div class="s">12 ranked cards; media from CDN; actions → events → ranker features</div><span class="tag">CDN</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>queue / workers (async)</span>
+      <span><span class="swatch" style="background:var(--green)"></span>cache (fast, losable)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database (durable truth)</span>
+      <span><span class="swatch" style="background:var(--cyan)"></span>cdn / edge (immutable bytes)</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why client-side crop/filter?</strong> Never cook images on the hot path — keeps CPU off your fleet and bytes off your pipe. A practical detail that signals shipped-systems experience.</li>
+      <li><strong>Why object store + CDN?</strong> Renditions are immutable → perfectly cacheable → 90%+ edge hits. Media bandwidth is the story, and immutability is what makes the CDN tier work.</li>
+      <li><strong>Why is the "timeline cache" a candidate pool?</strong> The feed is ranked, not chronological — recency is one feature among many. Fan-out puts candidates in; the ranker decides display. One sentence that shows you know how modern feeds actually work.</li>
+      <li><strong>Why Kafka (again)?</strong> Same as twitter.md: fan-out is slow work, the poster shouldn't wait, and the queue absorbs bursts + replays after crashes. <em>RabbitMQ would also work — the pattern matters, not the brand.</em></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="engines" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Feed vs Stories — two engines, one platform</h2>
+  <p>Same user, same hour, two completely different engines. The left side is durable and ranked → <strong>push fan-out</strong>. The right side is ephemeral → <strong>pull on read</strong>. Watch what posting does in each.</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <button class="btn primary" id="ig-post">📷 @faizan posts a photo (100 followers)</button>
+      <button class="btn celeb" id="ig-celeb">🎤 celebrity posts (2M followers)</button>
+      <button class="btn storybtn" id="ig-story">🎈 @faizan posts a story</button>
+      <button class="btn view" id="ig-view">👀 @friend opens the app</button>
+      <button class="btn reset" id="ig-reset">reset</button>
+    </div>
+    <div class="grid2 ig-engines">
+      <div class="ig-panel">
+        <div class="ig-panel-h"><b>FEED POST</b> — durable + ranked → <span class="push-tag">PUSH fan-out</span></div>
+        <div class="src-wrap" id="ig-feed-src"></div>
+        <div class="fan-lines" id="ig-fan"></div>
+        <div class="ig-counter" id="ig-feed-count">0 inserts</div>
+        <div class="ig-rank" id="ig-rank" hidden>
+          <div class="ig-rank-row"><span class="lane-label">candidate pool</span><div class="chips" id="ig-cand"></div></div>
+          <div class="ig-rank-arrow">▼ RANKER — recency is one feature among many</div>
+          <div class="ig-rank-row"><span class="lane-label">ranked feed</span><div class="chips" id="ig-ranked"></div></div>
+        </div>
+      </div>
+      <div class="ig-panel">
+        <div class="ig-panel-h"><b>STORY</b> — 24h ephemeral → <span class="pull-tag">PULL on read</span></div>
+        <div class="src-wrap" id="ig-story-src"></div>
+        <div class="story-area" id="ig-story-area">
+          <div class="story-empty">no tray pulled yet — nothing was pre-built</div>
+        </div>
+        <label class="story-toggle"><input type="checkbox" id="ig-force"> pretend stories are permanent → force push fan-out</label>
+      </div>
+    </div>
+    <div class="sim-readout" id="ig-readout">Post something — the two engines behave very differently.</div>
+  </div>
+
+  <h3>The two engines, in plain words</h3>
+  <div class="grid3">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">Feed — push (twitter.md hybrid, reused)</span>
+      <p style="font-size:.88rem;margin:0">Fan-out-on-write for normal accounts, on-read merge for the celebrity tier. Feed posts are <strong>durable and ranked</strong> — worth pre-building.</p>
+      <p style="font-size:.88rem;margin:8px 0 0" class="muted">✅ O(1) cache reads at 230K QPS.<br>❌ Celebrity write storms — handled by the on-read tier.</p>
+    </div>
+    <div class="panel">
+      <span class="label" style="color:var(--amber)">Stories — pull on read</span>
+      <p style="font-size:.88rem;margin:0">No fan-out at all. The viewer <strong>pulls the followees' current story trays at view time</strong> — 24h data, ~100KB each, cache-hot.</p>
+      <p style="font-size:.88rem;margin:8px 0 0" class="muted">✅ Posting is always cheap; TTL sweeps itself out.<br>❌ Read-time work — fine, it's tiny and hot.</p>
+    </div>
+    <div class="panel" style="border-color:rgba(63,185,80,.5)">
+      <span class="label" style="color:var(--green)">The rule: lifespan chooses the direction</span>
+      <p style="font-size:.88rem;margin:0">Feed posts are durable and ranked → <strong>push, precomputed</strong>. Stories are low-stakes and short-lived → <strong>pull, 24h cache</strong>. The data's lifespan chooses the fan-out direction.</p>
+      <p style="font-size:.88rem;margin:8px 0 0" class="muted">Best sound-bite in this round — volunteer the contrast.</p>
+    </div>
+  </div>
+
+  <div class="panel say">
+    <span class="label">Framing sentence — memorize this</span>
+    "Instagram is three systems I've already designed: Twitter's fan-out, Netflix's media pipeline, and a two-stage ranker — the value is composing them, not re-deriving. And stories pull for 24 hours while feed posts push forever — the data's lifespan chooses the fan-out direction."
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>Client-side crop/filter</td><td>Server-side processing</td><td>Fleet CPU + upload bytes stay low; UX identical.</td></tr>
+    <tr><td>Hybrid fan-out + ranker over candidates</td><td>Pure chronological</td><td>Engagement product: ranking IS the product.</td></tr>
+    <tr><td>Stories = pull + 24h cache</td><td>Push fan-out</td><td>Ephemeral + low-stakes → lifespan chooses the direction.</td></tr>
+    <tr><td>Approximate like counts</td><td>Exact counts</td><td>Hot-key relief; the number is stale at render anyway.</td></tr>
+    <tr><td>Publish only after moderation green</td><td>Publish-then-remove</td><td>Safety + legal; the gate costs latency — accepted.</td></tr>
+    <tr><td>Cursor = (rank_score, post_id)</td><td>Offset pagination</td><td>Ranked feeds reorder constantly; score+id cursors stay stable on a changing corpus.</td></tr>
+  </table>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① Media pipeline + moderation gate</h3>
+    <p style="font-size:.9rem;margin:0">Upload → raw to object store → async renditions (thumb, grid, full, DPRs; video: a mini ABR ladder) → ML pre-screen → human escalation → publish only when green. Client-side preprocessing keeps CPU off your fleet. At 100M posts/day, moderation capacity is a scaling number, not a policy footnote.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Feed = hybrid fan-out + ranker over candidates</h3>
+    <p style="font-size:.9rem;margin:0">Identical decision to twitter.md: push for normal accounts, on-read merge for celebrities. The twist to volunteer: the timeline cache is really a <strong>candidate pool</strong> — fan-out puts candidates in, ranking decides display. Recency is one feature among many.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ Likes at 1.5B/day — the hot-counter problem</h3>
+    <p style="font-size:.9rem;margin:0">Viral post = 10M likes on one row. Ladder: Redis INCR per post → replicated hot counters for extreme keys → async batch flush to durable store. Display rounds ("1.2M"). "I keep meeting this pattern in production: throttle or batch hot-key writes — same problem, different hats."</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ Stories — ephemeral, pull, 24h TTL</h3>
+    <p style="font-size:.9rem;margin:0">No rendition permanence, no fan-out at all — viewer pulls the followee's current tray at view time. Trays = tiny lists of story pointers, cached hot. View counts via the same aggregated counters as likes. Expiry: lazy + sweep.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Reels — the bottomless feed</h3>
+    <p style="font-size:.9rem;margin:0">No "follow" anchor: candidate generation from embedding pools (watch-history similarity, co-watch graphs) → heavy ranker → result page cached per user-signature for minutes. Prefetch the next page during the 15–30s watch. Cursor = (rank_score, post_id) — the moving-feed pagination problem again.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑥ Comments — a second-order feed</h3>
+    <p style="font-size:.9rem;margin:0">Comments on a viral post = fan-out inverted (post → comment list: high write, moderate read) + notification fan-out to commenters (reply threads ≠ marketing blasts). Cache top-level comments; paginate deep threads lazily.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — close every deep dive with one</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">Viral post: 10M likes/hour</span>
+      Hot-counter ladder: replicated hot counters + batch flush. The account's fan-out flips to celebrity-tier on-read merge if it crosses the threshold. Nothing structural breaks.
+    </div>
+    <div class="panel warn">
+      <span class="label">Ranker down or stale</span>
+      Degrade to recency-only (chronological) ordering — the candidate pool still works. Ordering is a feature, not a dependency. Cheap guarantees where consequences are small.
+    </div>
+    <div class="panel warn">
+      <span class="label">Candidate pool (Redis) lost</span>
+      No data lost — the post store has everything; pools refill on demand via pull-merge. You pay latency, not correctness. The cache is never the source of truth.
+    </div>
+    <div class="panel warn">
+      <span class="label">Traffic 10×'s (event, celebrity news)</span>
+      Feed reads: cache-served, add replicas. Media: immutable renditions on CDN — 90%+ edge hits absorb it. Celebrity tier: unchanged — pull work is constant per reader.
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>Viral post at 10M likes/hour — what breaks?</summary>
+    <div class="body">The like counter is a hot key → replicated hot counter + batch flush. The poster's fan-out: if the account is celebrity-tier, on-read merge already covers it; if not, the threshold check flips it. The feed cache for followers just gains one ID — cheap.</div>
+  </details>
+  <details>
+    <summary>Ranking model refresh — stale suggestions?</summary>
+    <div class="body">Features are minutes-fresh; per-signature caches TTL out. Cold-start via popularity + content similarity — the netflix-youtube.md cold-start answer, reused. Say that.</div>
+  </details>
+  <details>
+    <summary>Upload from a bad network, 50MB video?</summary>
+    <div class="body">Resumable multipart, client-paced token bucket, process-on-completion — the dropbox-drive.md upload path, reused. Never cook renditions of a partial upload.</div>
+  </details>
+  <details>
+    <summary>Celebrity posts and your feed cache cap?</summary>
+    <div class="body">On-read merge covers the celebrity tier — their posts never enter the pool. The cap (a few hundred IDs) bounds memory per user — twitter.md's math, reused.</div>
+  </details>
+  <details>
+    <summary>Why not one monolithic "posts" table?</summary>
+    <div class="body">Access patterns differ: feed IDs (KV-ish), profile grid (by user+time), comments (by post), explore (vector). One store can't serve all four hot paths — denormalize into per-pattern stores. This is the answer that separates candidates.</div>
+  </details>
+  <details>
+    <summary>How are DMs different?</summary>
+    <div class="body">Point-to-point delivery with guarantees — the whatsapp.md machinery (presence, per-device queues, acks). Don't re-derive it here; say the boundary.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "Instagram is three systems composed: Twitter's hybrid fan-out feeding a candidate pool, Netflix's rendition pipeline with a moderation gate, and a two-stage ranker on top. Media is immutable and CDN'd — 90%+ edge hits. Likes are approximate hot-counters. Stories pull for 24h because ephemeral data doesn't deserve push — the data's lifespan chooses the fan-out direction. And when things fail, everything degrades to the pull path, which is why it stays in the design."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — instagram demo
+</footer>
+
+<script>
+(function () {
+  const fan = document.getElementById("ig-fan");
+  const feedSrc = document.getElementById("ig-feed-src");
+  const storySrc = document.getElementById("ig-story-src");
+  const feedCount = document.getElementById("ig-feed-count");
+  const rankBox = document.getElementById("ig-rank");
+  const candBox = document.getElementById("ig-cand");
+  const rankedBox = document.getElementById("ig-ranked");
+  const storyArea = document.getElementById("ig-story-area");
+  const readout = document.getElementById("ig-readout");
+  const forceChk = document.getElementById("ig-force");
+  let inserts = 0, busy = false, ringIv = null;
+
+  function layoutFan() {
+    fan.innerHTML = "";
+    for (let i = 0; i < 8; i++) {
+      const el = document.createElement("div");
+      el.className = "fan-target";
+      el.style.left = (2 + (i % 4) * 25) + "%";
+      el.style.top = (i < 4 ? 6 : 86) + "px";
+      fan.appendChild(el);
+    }
+  }
+  layoutFan();
+
+  function reset() {
+    if (ringIv) { clearInterval(ringIv); ringIv = null; }
+    inserts = 0; busy = false;
+    feedCount.textContent = "0 inserts";
+    feedSrc.innerHTML = ""; storySrc.innerHTML = "";
+    layoutFan();
+    rankBox.hidden = true; candBox.innerHTML = ""; rankedBox.innerHTML = "";
+    storyArea.innerHTML = '<div class="story-empty">no tray pulled yet — nothing was pre-built</div>';
+    readout.innerHTML = "Post something — the two engines behave very differently.";
+  }
+
+  function runRank(celebrity) {
+    rankBox.hidden = false;
+    const cands = [
+      { e: "🍜", l: "suggested", s: .91 },
+      { e: "📷", l: "new post", s: .87 },
+      { e: "🏖️", l: "suggested", s: .82 },
+      { e: "🐱", l: "older followee", s: .78 },
+      { e: "🏯", l: "older followee", s: .74 },
+    ];
+    candBox.innerHTML = ""; rankedBox.innerHTML = "";
+    cands.forEach(c => {
+      const d = document.createElement("div");
+      d.className = "chip";
+      d.textContent = c.e + " " + c.l;
+      candBox.appendChild(d);
+    });
+    setTimeout(() => {
+      [...cands].sort((a, b) => b.s - a.s).forEach((c, i) => {
+        const d = document.createElement("div");
+        d.className = "chip ranked" + (c.l === "new post" ? " mine" : "");
+        d.innerHTML = "#" + (i + 1) + " " + c.e + " " + c.l + '<span class="sc">' + c.s.toFixed(2) + "</span>";
+        rankedBox.appendChild(d);
+      });
+      readout.innerHTML = '✓ <span class="good">Fan-out put the post into the CANDIDATE POOL. The ranker picked the order — the brand-new post lands #2, behind a suggested post: recency is one feature among many. The "timeline cache" is really a candidate pool.</span>';
+      busy = false;
+    }, 900);
+  }
+
+  function postPhoto(celebrity) {
+    if (busy) return; busy = true;
+    rankBox.hidden = true;
+    feedSrc.innerHTML = celebrity
+      ? '<div class="sim-source celebrity">🎤 @celebrity posts a photo — 2M followers</div>'
+      : '<div class="sim-source normal">📷 @faizan posts a photo — 100 followers</div>';
+    const targets = [...fan.querySelectorAll(".fan-target")];
+    targets.forEach(t => t.className = "fan-target");
+    if (!celebrity) {
+      let shown = 0; inserts = 0;
+      const iv = setInterval(() => {
+        for (let k = 0; k < 2 && shown < targets.length; k++) {
+          const el = targets[shown];
+          el.classList.add("pop");
+          el.textContent = "follower #" + (shown + 1) + " ✓";
+          shown++; inserts += 25;
+        }
+        feedCount.textContent = inserts + " inserts (async, via Kafka)";
+        if (shown >= targets.length) { clearInterval(iv); runRank(false); }
+      }, 130);
+    } else {
+      setTimeout(() => {
+        targets.forEach(el => { el.classList.add("skip"); el.textContent = "merged at read ⏱"; });
+        feedCount.textContent = "0 inserts for 2M followers — pulled per reader";
+        runRank(true);
+      }, 400);
+    }
+  }
+
+  function postStory() {
+    if (busy) return; busy = true;
+    if (ringIv) { clearInterval(ringIv); ringIv = null; }
+    storySrc.innerHTML = '<div class="sim-source storysrc">🎈 @faizan posts a story — 24h TTL, ~100KB</div>';
+    if (forceChk.checked) {
+      storyArea.innerHTML = "";
+      let n = 0;
+      const iv = setInterval(() => {
+        n++;
+        const d = document.createElement("div");
+        d.className = "waste";
+        d.textContent = "feed insert #" + (n * 125000).toLocaleString() + " (dies in 24h)";
+        storyArea.appendChild(d);
+        if (n >= 8) {
+          clearInterval(iv);
+          readout.innerHTML = '✗ <span class="bad">WASTED WORK: pre-building 2M follower feeds for data that expires tomorrow. This is exactly why ephemeral data PULLS instead of PUSHES — the lifespan chooses the direction.</span>';
+          busy = false;
+        }
+      }, 130);
+    } else {
+      storyArea.innerHTML = '<div class="story-stored">🎈 stored. TTL 24h. 0 fan-out inserts — nothing pre-built.</div>';
+      readout.innerHTML = '△ <span class="good">0 inserts. The story sits with a 24h TTL — viewers will PULL it when they open the app. Pull is cheap here: the data is tiny, hot, and short-lived.</span>';
+      setTimeout(() => busy = false, 500);
+    }
+  }
+
+  function viewStory() {
+    if (busy) return; busy = true;
+    storySrc.innerHTML = '<div class="sim-source storysrc">👀 @friend opens Instagram — story tray requested NOW</div>';
+    storyArea.innerHTML = "";
+    const stories = [
+      { e: "🎬", n: "faizan · new", fresh: true },
+      { e: "🍕", n: "sam" },
+      { e: "🏃", n: "priya" },
+      { e: "🎨", n: "dev" },
+    ];
+    stories.forEach(s => {
+      const w = document.createElement("div");
+      w.className = "ringwrap" + (s.fresh ? " fresh" : "");
+      w.innerHTML = '<div class="ring" style="--p:100"><div class="core">' + s.e + '</div></div><div class="ttl">' + s.n + " · 24h</div>";
+      storyArea.appendChild(w);
+    });
+    let p = 100;
+    if (ringIv) clearInterval(ringIv);
+    ringIv = setInterval(() => {
+      p -= 0.4;
+      storyArea.querySelectorAll(".ring").forEach(r => r.style.setProperty("--p", p));
+      if (p <= 88) { clearInterval(ringIv); ringIv = null; busy = false; }
+    }, 50);
+    readout.innerHTML = '✓ <span class="good">PULL ON READ: the tray was fetched NOW — followees\' current stories, cache-hot, zero pre-built state. The rings are the 24h TTL countdown; at zero the story is gone (lazy expiry + sweep). Posting never cost a single fan-out insert.</span>';
+  }
+
+  document.getElementById("ig-post").onclick = () => postPhoto(false);
+  document.getElementById("ig-celeb").onclick = () => postPhoto(true);
+  document.getElementById("ig-story").onclick = postStory;
+  document.getElementById("ig-view").onclick = viewStory;
+  document.getElementById("ig-reset").onclick = reset;
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

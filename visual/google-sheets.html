@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Google Sheets: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">📊 Google Sheets</div>
+  <a class="notes" href="google-sheets-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Alice and Bob type into A1.<br>Same second. Same result for both.</h1>
+  <p>A consistency question dressed as a productivity app. Everything else is plain CRUD. The round lives in <b>one cell, two editors</b>.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>LWW vs OT vs CRDT</b></span><span class="pill">🧭 pairs with: whatsapp · payments-upi</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: scope on purpose</h2>
+  <p class="sub">Say it in one line: <i>"Many people edit one spreadsheet together, live."</i> Then ask.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="✏️">Edit cells together, live</li><li data-i="∑">Formulas that recalc</li><li data-i="🔐">Share: viewer / editor / owner</li><li data-i="🕓">Version history</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="🎯"><b>Convergence</b>: everyone ends with the same sheet</li><li data-i="⚡">My own typing is instant</li><li data-i="👀">Others' edits in 100–500ms</li><li data-i="💾">No acked edit is ever lost</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="✈️">Offline editing with merge (doubles the problem)</li><li data-i="💬">Comments, charts</li><li data-i="🧩">Scripts / macros</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">How many editors on one sheet?</div><div class="b">Typically 1–5. Cap active editors at ~100; many more can view.</div></div></div>
+    <div class="flip"><div><div class="f">How fast must others see my edit?</div><div class="b">100–500ms is fine. It's not a phone call.</div></div></div>
+    <div class="flip"><div><div class="f">Offline edits?</div><div class="b"><b>Out for v1.</b> Mention CRDTs make it possible later.</div></div></div>
+    <div class="flip"><div><div class="f">Two edits on one cell: who wins?</div><div class="b">The one the server orders last. Loser sees a quick "overwritten" flash.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: many tiny problems, not one big one</h2>
+  <p class="sub">Drag the sliders. Total traffic is real but splits by document. The red cards are the only places one machine can struggle.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    <b>Ops per second on ONE document.</b> Millions of ops/s overall split into millions of independent docs, so you never coordinate across docs. Only a single hot sheet with thousands of editors stresses one coordinator, and its fan-out grows as editors².</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: the op log is the truth</h2>
+  <p class="sub">Store <b>every edit</b> as an ordered op, not just the latest sheet. History, replay, late joiners and crash recovery all come from that one log. Snapshots make loading fast. Metadata and permissions sit in a normal SQL DB.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/google-sheets.html" title="google-sheets architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/google-sheets.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one edit, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards show <b>what's in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two editors, one cell</h2>
+  <p class="sub">Step through and watch what each screen shows. The goal is not "who wins" but "everyone agrees".</p>
+  <span class="k">Race 1: Alice types 120, Bob types 7, both into A1</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: Alice inserts a row while Bob edits below it</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🎯</span><b>One coordinator per doc</b> via consistent hashing. No cross-doc coordination exists.</div>
+    <div><span>📜</span><b>Op log is the truth</b>; version history is just the log.</div>
+    <div><span>📸</span><b>Snapshot + replay tail</b>: loads, late joiners, reconnects, failover. The GoRedis PSYNC shape.</div>
+    <div><span>🧱</span><b>Per-cell LWW / CRDT register</b>; OT only where position matters (row inserts, cell text).</div>
+    <div><span>🆔</span><b>opId per edit</b> so a resend after a lost ack is applied once.</div>
+    <div><span>∑</span><b>Formulas are a DAG</b>: mark dirty, recompute in order, never store results as truth.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"The hard part is one cell, two people, same second. Coordination is per document: one owner node per doc via consistent hashing, like single-writer per account in payments. The op log is the truth, snapshots make loads fast, and snapshot plus replay tail covers late joiners, reconnects and failover. A sheet is cell-addressed, so per-cell last-writer-wins gives trivially correct merges; I only pay for OT on structural edits like row inserts."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "docs", label: "Total sheets", min: 100e6, max: 5e9, step: 100e6, value: 1e9, fmt },
+    { id: "open", label: "Open right now", min: 1, max: 20, step: 1, value: 10, fmt: x => x + "%" },
+    { id: "rate", label: "Ops per open sheet / sec", min: .01, max: .5, step: .01, value: .05 },
+    { id: "size", label: "Bytes per op", min: 50, max: 300, step: 10, value: 100, fmt: x => x + " B" },
+    { id: "hot", label: "Editors on the hottest sheet", min: 1, max: 5000, step: 1, value: 50 },
+  ],
+  compute: v => {
+    const open = v.docs * v.open / 100, ops = open * v.rate, hotOps = v.hot * 1, fan = v.hot * v.hot;
+    return [
+      { v: fmt(open), l: "open sheets", h: "most have 1 editor" },
+      { v: fmt(ops) + "/s", l: "total ops", h: "real, but split across docs" },
+      { v: bytes(ops * v.size * 86400), l: "op log growth / day", h: "snapshots let old ops be compacted" },
+      { v: fmt(open / 50e3), l: "coordinator nodes", h: "~50K open docs per node" },
+      { v: fmt(hotOps) + "/s", l: "ops on the hottest sheet", h: hotOps > 5000 ? "🔥 one coordinator is near its limit" : "one coordinator handles ~10K/s", pct: hotOps / 100, hot: hotOps > 5000 },
+      { v: fmt(fan) + "/s", l: "fan-out msgs for that sheet", h: fan > 1e6 ? "🔥 editors² explodes → batch ops, split viewers off" : "fine", pct: fan / 2e4, hot: fan > 1e6 },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Bigtable / Cassandra", verdict: "yes", tag: "OP LOG", why: "Append-heavy, partitioned by <code>doc_id</code>, sorted by <code>rev</code>. Range read \"ops after rev R\" is one scan. Its last-write-wins weakness doesn't bite: <b>one coordinator writes each doc</b>, so there are no conflicting writers." },
+    { name: "PostgreSQL", verdict: "yes", tag: "METADATA", why: "Docs, owners, sharing rules. Small, relational, needs constraints. Classic CRUD." },
+    { name: "S3 / object store", verdict: "side", tag: "SNAPSHOTS", why: "Full sheet state every N ops, compressed. Idle sheets cost one file." },
+    { name: "Redis", verdict: "side", tag: "ROUTING", why: "<code>owner:{doc}</code> lease (which node coordinates) and live presence (cursors). Short-lived." },
+    { name: "One JSON blob per sheet", verdict: "no", tag: "NO", why: "Rewrite the whole sheet on every keystroke: huge write amplification, no history, and two writers clobber each other." },
+    { name: "Kafka as the op log", verdict: "no", tag: "NO", why: "1B sheets can't be 1B topics, and \"give me doc 9 from rev 40\" is a random read Kafka is bad at." },
+  ],
+  tables: [
+    { name: "documents", store: "PG", short: "one row per sheet", purpose: "Sheet metadata: title, owner, latest snapshot pointer.",
+      cols: [["doc_id", "UUID", "", "PK"], ["owner_id", "BIGINT", "", "FK"], ["title", "TEXT", ""], ["snapshot_rev", "BIGINT", "rev of newest snapshot"], ["updated_at", "TIMESTAMPTZ", ""]],
+      rows: [["doc_id", "owner", "title", "snapshot_rev"], ["d9", "alice", "Q3 budget", "0"], ["d12", "bob", "Team OKRs", "400"]] },
+    { name: "acl", store: "PG", short: "who can do what", purpose: "Permissions per doc. Checked at the Collab Service on every op. <b>Never trust the client.</b>",
+      cols: [["doc_id", "UUID", "", "PK"], ["principal", "TEXT", "user or link token", "PK"], ["role", "ENUM", "VIEWER · EDITOR · OWNER"]],
+      rows: [["doc", "principal", "role"], ["d9", "alice", "OWNER"], ["d9", "bob", "EDITOR"], ["d9", "link:x7", "VIEWER"]],
+      note: "Cached in the Collab Service for ~30s. Revoke = bump a version so caches drop it." },
+    { name: "ops", store: "Bigtable", short: "append-only truth", purpose: "Every edit, in server order. Never updated, never deleted (only compacted behind snapshots).",
+      cols: [["doc_id", "UUID", "partition key", "PK"], ["rev", "BIGINT", "set by the coordinator, gap-free", "PK"], ["op_id", "TEXT", "client-made, e.g. a-57: dedups resends", "UNIQUE"], ["author", "TEXT", ""], ["op", "BLOB", "SET A1 = 120 · INSERT_ROW 3"]],
+      rows: [["doc", "rev", "op_id", "op"], ["d9", "99", "c-12", "SET C3 = 40"], ["d9", "100", "a-57", "SET A1 = 120"]],
+      note: "Row key <code>doc_id#rev</code>, so one doc's ops are contiguous. The coordinator keeps the last few thousand op_ids in memory to dedup." },
+    { name: "snapshots", store: "S3", short: "fast load", purpose: "Full sheet state at a rev. Load = snapshot + ops after it.",
+      cols: [["path", "s3://snap/d9/100", ""], ["content", "columnar cells", "compressed"], ["every", "N = 100 ops", "or on idle"]],
+      note: "Derived data. If one is corrupt, rebuild it from the log." },
+    { name: "owner:{doc}", store: "Redis", short: "who coordinates", purpose: "Lease saying which node owns the doc. <code>SET owner:d9 coord-4 NX PX 10000</code>, renewed every few seconds.",
+      cols: [["key", "owner:d9", ""], ["value", "coord-4 · epoch 7", "epoch fences a zombie old owner"], ["TTL", "10s", "expires if the node dies"]],
+      note: "The op log only accepts appends with the current epoch, so a paused old owner can't write." },
+  ],
+});
+
+/* ───── journey ───── */
+const AL = "📱 Alice", CO = "🎯 Coordinator", LG = "📜 Op log", BO = "💻 Bob", SN = "🪣 Snapshots", CA = "👩 Carol";
+SD.journey(document.getElementById("journey"), {
+  key: "google-sheets",
+  hops: [
+    { id: "app", icon: "📱", name: "Alice's editor", sub: "applies instantly", type: "client", about: {
+        what: "The browser tab. It keeps a full local copy of the sheet, <b>shows Alice's edit instantly</b>, and sends it as an op with a unique <code>op_id</code>.",
+        why: "Waiting for the server before showing a keystroke feels broken. Optimistic edits, then reconcile.",
+        fails: "Socket drops: unsent ops wait in a pending queue and are resent with the same op_id on reconnect.",
+        analogy: "Writing in pencil on your own copy, then mailing the change to head office." } },
+    { id: "collab", icon: "⚙️", name: "Collab Svc", sub: "websocket · ACL", type: "service", about: {
+        what: "Holds the websockets. Checks the <b>ACL on every op</b>, then forwards it to the doc's coordinator.",
+        why: "Clients are hostile by default. A viewer must not be able to send a SET just by editing JS.",
+        fails: "Stateless. A dead node drops sockets; clients reconnect to another one.",
+        analogy: "The security guard who checks your badge every time, not just at the door." } },
+    { id: "router", icon: "🧭", name: "Doc router", sub: "doc → owner", type: "cache", about: {
+        what: "Answers \"which node owns doc d9?\" Consistent hashing picks a node, and a Redis lease with an <b>epoch</b> makes it official.",
+        why: "Everything about ordering becomes easy if exactly one node handles a doc. Same as single-writer per account in payments.",
+        fails: "Stale entry after a move: the old node replies \"not mine, try coord-4\". One extra hop.",
+        analogy: "The building directory telling you which floor a team sits on." } },
+    { id: "coord", icon: "🎯", name: "Doc coordinator", sub: "one per doc", type: "special", about: {
+        what: "The single writer for a doc. Gives each op the next <b>rev number</b>, dedups by op_id, transforms structural ops (OT) and decides cell conflicts.",
+        why: "One order for everyone means everyone converges. No consensus between clients needed.",
+        fails: "Node dies: lease expires in ~10s, another node loads snapshot + log tail and takes over. Seconds of pause, zero divergence.",
+        analogy: "The one person holding the meeting minutes. Everyone talks; only they write it down, in order." } },
+    { id: "log", icon: "📜", name: "Op log", sub: "the truth", type: "db", about: {
+        what: "Append-only list of ops per doc, keyed <code>doc_id#rev</code>. Replicated before the coordinator says OK.",
+        why: "History, replay, late join, recovery and audit all come from it. The sheet is just the log folded up.",
+        fails: "Write quorum unavailable: coordinator does <b>not</b> ack, so the client keeps the op pending and resends.",
+        analogy: "A bank passbook. The balance is just every line added up." } },
+    { id: "fanout", icon: "📢", name: "Fan-out", sub: "push to editors", type: "queue", about: {
+        what: "Sends each committed op to every websocket subscribed to the doc, in rev order.",
+        why: "Everyone must apply the same ops in the same order. Rev numbers let a client spot a gap.",
+        fails: "Too many viewers: batch ops every 200ms and move read-only viewers to a separate pub/sub tier.",
+        analogy: "A group chat for the sheet, where messages are numbered." } },
+    { id: "peers", icon: "💻", name: "Bob & Carol", sub: "apply remote ops", type: "client", about: {
+        what: "Other open tabs. They apply incoming ops in rev order. A late joiner loads a snapshot, then the ops after it.",
+        why: "Same join path for first load, reconnect and failover. The GoRedis PSYNC shape: snapshot + replay tail.",
+        fails: "Gap in revs (missed op): ask for ops since my last rev from the log.",
+        analogy: "Catching up on a TV series: watch the recap, then the new episodes." } },
+    { id: "formula", icon: "∑", name: "Formula engine", sub: "dependency DAG", type: "service", about: {
+        what: "Cells form a graph: <code>C2 = SUM(A1:B2)</code> depends on A1. An edit marks dependents dirty and recomputes them in order.",
+        why: "Results are derived. Every client computes the same answer from the same ops, so we never store them as truth.",
+        fails: "Huge recalc (1M cells): run in a web worker, show \"calculating…\", only recompute dirty cells.",
+        analogy: "Dominoes: knock one and only the ones behind it fall." } },
+    { id: "snap", icon: "📸", name: "Snapshots", sub: "every 100 ops", type: "db", about: {
+        what: "Full sheet state written to S3 every N ops. Load = newest snapshot + the short tail of ops after it.",
+        why: "Replaying 10M ops to open a sheet is too slow. Snapshots cap the replay.",
+        fails: "Write fails: nothing lost, the log still has everything. Loads are a bit slower until the next one succeeds.",
+        analogy: "A save point in a game." } },
+  ],
+  initial: {
+    [AL + " › A1"]: "100",
+    [AL + " › pending"]: "none",
+    [CO + " › rev"]: "99 (coord-4)",
+    [LG + " › tail"]: "rev 99: C3 = 40",
+    [BO + " › A1 / rev"]: "100 / 99",
+    [BO + " › C2 = SUM(A1:B2)"]: "470",
+    [SN + " › latest"]: "rev 0",
+    [CA + " › view"]: "not open",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Alice types <b>120</b> into A1. It shows <b>instantly</b>. Op <code>a-57: SET A1 = 120, base rev 99</code> goes into pending.", set: { [AL + " › A1"]: "120 (pending)", [AL + " › pending"]: "a-57" } },
+    /*1*/ { hop: "collab", text: "Collab Service gets it over the websocket. ACL: Alice is OWNER of d9 ✓." },
+    /*2*/ { hop: "router", text: "<code>owner:d9</code> → <b>coord-4, epoch 7</b>. Forward there." },
+    /*3*/ { hop: "coord", text: "coord-4 is the only writer for d9. a-57 is new, so it gets <b>rev 100</b>.", set: { [CO + " › rev"]: "100 (coord-4)" } },
+    /*4*/ { hop: "log", text: "Append <code>d9#100 a-57 SET A1 = 120</code>, replicated to a quorum <b>before</b> any ack.", set: { [LG + " › tail"]: "rev 100: A1 = 120 (alice)" } },
+    /*5*/ { hop: "coord", text: "Ack to Alice: <code>a-57 → rev 100</code>." },
+    /*6*/ { hop: "app", text: "Alice's tab clears pending. Her copy is now at rev 100.", set: { [AL + " › A1"]: "120 ✓", [AL + " › pending"]: "none" } },
+    /*7*/ { hop: "fanout", text: "Rev 100 is pushed to every socket subscribed to d9." },
+    /*8*/ { hop: "peers", text: "Bob's tab: last rev was 99, this is 100, no gap. Apply.", set: { [BO + " › A1 / rev"]: "120 / 100" } },
+    /*9*/ { hop: "formula", text: "A1 changed → C2 is dirty → recompute: 120 + 200 + 80 + 90 = <b>490</b>. Same on every client.", set: { [BO + " › C2 = SUM(A1:B2)"]: "490" } },
+    /*10*/{ hop: "snap", text: "Rev 100 hits the every-100-ops mark. Coordinator writes a snapshot to S3.", set: { [SN + " › latest"]: "rev 100" } },
+    /*11*/{ hop: "peers", text: "Carol opens the sheet late. Loads <b>snapshot rev 100</b>, then subscribes to ops after 100. Snapshot + tail.", set: { [CA + " › view"]: "rev 100 ✓ (A1 = 120)" } },
+  ],
+  failures: [
+    { id: "viewer", hop: "collab", title: "Viewer tries to edit", at: 1, steps: [
+      { hop: "collab", kind: "bad", text: "Suppose Alice only had VIEWER. ACL check fails: <b>403</b>. The op never reaches the coordinator." },
+      { hop: "app", kind: "fix", text: "Her tab rolls back the optimistic edit and shows \"view only\".", set: { [AL + " › A1"]: "100 (reverted)", [AL + " › pending"]: "none" } },
+    ]},
+    { id: "stale", hop: "router", title: "Router points to old owner", at: 2, resume: 3, steps: [
+      { hop: "router", kind: "bad", text: "Cached route says coord-2. But d9 moved to coord-4 during a rebalance." },
+      { hop: "router", kind: "retry", text: "coord-2 replies \"not owner, epoch 7 is coord-4\". Collab updates its cache and resends." },
+      { hop: "coord", kind: "fix", text: "coord-4 receives a-57 ↓" },
+    ]},
+    { id: "coorddead", hop: "coord", title: "Coordinator dies", at: 3, resume: 4, steps: [
+      { hop: "coord", kind: "bad", text: "coord-4 crashes. a-57 hangs. Every socket on d9 gets no acks.", set: { "down:coord": true, [CO + " › rev"]: "none (no owner)" } },
+      { hop: "router", kind: "retry", text: "Lease expires after 10s. coord-7 grabs <code>owner:d9</code> with <b>epoch 8</b>." },
+      { hop: "log", kind: "fix", text: "coord-7 loads snapshot rev 0 + log tail → state at <b>rev 99</b>. Log is the truth, so no divergence.", set: { "down:coord": false, [CO + " › rev"]: "99 (coord-7)" } },
+      { hop: "app", kind: "retry", text: "Alice's tab reconnects and resends pending <b>a-57</b> (same op_id)." },
+      { hop: "coord", kind: "fix", text: "coord-7 gives it <b>rev 100</b> ↓", set: { [CO + " › rev"]: "100 (coord-7)" } },
+    ]},
+    { id: "conflict", hop: "coord", title: "Bob edits A1 at the same time", at: 3, steps: [
+      { hop: "coord", kind: "bad", text: "Bob typed <b>7</b> into A1 a moment earlier. His op b-31 arrives first and gets <b>rev 100</b>.", set: { [CO + " › rev"]: "100 (coord-4)", [LG + " › tail"]: "rev 100: A1 = 7 (bob)", [BO + " › A1 / rev"]: "7 / 100" } },
+      { hop: "coord", kind: "info", text: "a-57 arrives, gets <b>rev 101</b>. Per-cell last-writer-wins: the later rev wins.", set: { [CO + " › rev"]: "101 (coord-4)" } },
+      { hop: "log", kind: "fix", text: "Both ops stored in order. History shows both.", set: { [LG + " › tail"]: "rev 100: A1 = 7, rev 101: A1 = 120" } },
+      { hop: "peers", kind: "fix", text: "Bob applies rev 101: A1 flashes <b>\"overwritten by Alice\"</b>. Both screens show 120.", set: { [BO + " › A1 / rev"]: "120 / 101", [BO + " › C2 = SUM(A1:B2)"]: "490", [AL + " › A1"]: "120 ✓", [AL + " › pending"]: "none" } },
+    ]},
+    { id: "logfail", hop: "log", title: "Op log write fails", at: 4, resume: 5, steps: [
+      { hop: "log", kind: "bad", text: "Log replicas can't reach a quorum. The append fails.", set: { "down:log": true } },
+      { hop: "coord", kind: "info", text: "<b>No ack</b> to Alice, no broadcast. rev 100 is released, nothing half-done.", set: { [CO + " › rev"]: "99 (coord-4)" } },
+      { hop: "coord", kind: "retry", text: "Retry the append with backoff. Alice's op stays pending; she still sees 120 locally." },
+      { hop: "log", kind: "fix", text: "Quorum back. Append succeeds.", set: { "down:log": false, [CO + " › rev"]: "100 (coord-4)", [LG + " › tail"]: "rev 100: A1 = 120 (alice)" } },
+    ]},
+    { id: "acklost", hop: "app", title: "Ack lost, Alice resends", at: 6, resume: 6, steps: [
+      { hop: "app", kind: "bad", text: "The ack for a-57 never arrives (Wi-Fi blip). Alice's tab doesn't know it worked." },
+      { hop: "app", kind: "retry", text: "On reconnect it resends <b>a-57</b>, same op_id." },
+      { hop: "coord", kind: "fix", text: "Coordinator has seen a-57: returns <b>rev 100</b> again. No rev 101, no duplicate. Idempotency, same as payments." },
+    ]},
+    { id: "fanhot", hop: "fanout", title: "10,000 people open the sheet", at: 7, resume: 8, steps: [
+      { hop: "fanout", kind: "bad", text: "The sheet goes viral at work. Every op is sent 10K times; the fan-out node falls behind.", set: { "down:fanout": true } },
+      { hop: "fanout", kind: "retry", text: "Batch ops every 200ms instead of one message per op." },
+      { hop: "fanout", kind: "fix", text: "Move viewers to a separate read-only pub/sub tier. The coordinator still only sequences editors.", set: { "down:fanout": false } },
+    ]},
+    { id: "bobdrop", hop: "peers", title: "Bob's socket drops", at: 8, resume: 9, steps: [
+      { hop: "peers", kind: "bad", text: "Bob's laptop sleeps. He misses rev 100.", set: { [BO + " › A1 / rev"]: "100 / 99 (offline)" } },
+      { hop: "peers", kind: "retry", text: "On wake: reconnect and say \"I'm at rev 99\"." },
+      { hop: "log", kind: "fix", text: "Send ops after 99 from the log: just rev 100. Same path as a late joiner.", set: { [BO + " › A1 / rev"]: "120 / 100" } },
+    ]},
+    { id: "bigcalc", hop: "formula", title: "Recalc of 1M cells", at: 9, resume: 10, steps: [
+      { hop: "formula", kind: "bad", text: "A1 feeds a chain of 1M formulas. Recomputing on the main thread freezes Bob's tab.", set: { [BO + " › C2 = SUM(A1:B2)"]: "⏳ calculating" } },
+      { hop: "formula", kind: "fix", text: "Recompute only dirty cells, in a web worker, in dependency order. Visible cells first.", set: { [BO + " › C2 = SUM(A1:B2)"]: "490" } },
+    ]},
+    { id: "snapfail", hop: "snap", title: "Snapshot write fails", at: 10, resume: 11, steps: [
+      { hop: "snap", kind: "bad", text: "S3 times out. Snapshot rev 100 is not written.", set: { "down:snap": true } },
+      { hop: "log", kind: "info", text: "Nothing lost: <b>the log is the truth</b>. Loads just replay a longer tail meanwhile." },
+      { hop: "snap", kind: "fix", text: "Retry a minute later. Written.", set: { "down:snap": false, [SN + " › latest"]: "rev 100" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "A1 is <b>100</b>. Alice types <b>120</b>, Bob types <b>7</b>, within the same 50ms. Each sees their own value instantly. <b>Both screens must end the same.</b>",
+  lanes: { a: "📱 Alice: A1 = 120", b: "💻 Bob: A1 = 7" },
+  row: "cell A1", initial: { "Alice sees": "100", "Bob sees": "100", server: "100", lock: null },
+  strategies: [
+    { name: "Apply on arrival, no order", tag: "bad", steps: [
+      { lane: "a", text: "Applies 120 locally", set: { "Alice sees": "120" } },
+      { lane: "b", text: "Applies 7 locally", set: { "Bob sees": "7" } },
+      { lane: "a", text: "Receives Bob's 7 → applies", set: { "Alice sees": "7" } },
+      { lane: "b", kind: "bad", text: "Receives Alice's 120 → applies", set: { "Bob sees": "120", server: "7 or 120?" } },
+    ], verdict: "💥 <b>Diverged forever.</b> Alice sees 7, Bob sees 120. Each applied the other's op last. No shared order = no convergence." },
+    { name: "Lock the cell", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "Clicks A1 → gets the lock", set: { lock: "📱 Alice" } },
+      { lane: "b", kind: "retry", text: "Clicks A1 → \"Alice is editing\". Waits." },
+      { lane: "a", kind: "ok", text: "Commits 120, releases", set: { "Alice sees": "120", "Bob sees": "120", server: "120", lock: null } },
+    ], verdict: "✅ Correct, but collaboration turns into turn-taking. People hold locks and go to lunch. Lock state costs as much to broadcast as the ops." },
+    { name: "Coordinator orders + LWW", tag: "great", steps: [
+      { lane: "b", text: "Bob's op reaches coord first → <b>rev 100</b>", set: { server: "7" } },
+      { lane: "a", text: "Alice's op → <b>rev 101</b>", set: { server: "120" } },
+      { lane: "b", kind: "ok", text: "Applies rev 100, then 101 → 120 (flash: overwritten)", set: { "Bob sees": "120" } },
+      { lane: "a", kind: "ok", text: "Ack rev 101; rev 100 is older than her own, ignored → 120", set: { "Alice sees": "120" } },
+    ], verdict: "🏆 One order from one writer per doc. Everyone applies by rev, so everyone ends at 120. <b>This is what ships for cells.</b>" },
+    { name: "CRDT register (ts, site)", tag: "good", steps: [
+      { lane: "a", text: "Stamps (10:00:00.020, alice)" },
+      { lane: "b", text: "Stamps (10:00:00.050, bob)" },
+      { lane: "a", kind: "ok", text: "Compares: bob's stamp is higher → 7", set: { "Alice sees": "7", server: "7" } },
+      { lane: "b", kind: "ok", text: "Compares: own stamp higher → keeps 7", set: { "Bob sees": "7" } },
+    ], verdict: "✅ Converges with <b>no central server</b>, so offline merge comes free. Cost: heavier metadata, clock skew picks odd winners. Worth it only if offline matters." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Row 5 is Dave, row 6 is Eve. Alice <b>inserts a row at 3</b>, which pushes everyone down one. At the same time Bob sets <b>Dave's score (A5) to 90</b>. Server applies Alice's insert first.",
+  lanes: { a: "📱 Alice: INSERT_ROW 3", b: "💻 Bob: SET A5 = 90 (base rev 99)" },
+  row: "rows after both ops", initial: { A5: "Dave · 50", A6: "Eve · 60" },
+  strategies: [
+    { name: "Apply by address as sent", tag: "bad", steps: [
+      { lane: "a", kind: "ok", text: "rev 100: insert row 3. Everything shifts down.", set: { A5: "Cara · 40", A6: "Dave · 50" } },
+      { lane: "b", kind: "bad", text: "rev 101: <code>SET A5 = 90</code> as written", set: { A5: "Cara · 90 😱" } },
+    ], verdict: "💥 Bob meant Dave. Cara's score got overwritten. Per-cell LWW is not enough when positions move." },
+    { name: "Lock sheet for row inserts", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "Takes a sheet-wide lock, inserts", set: { A5: "Cara · 40", A6: "Dave · 50" } },
+      { lane: "b", kind: "retry", text: "Edit rejected, \"sheet changed, retry\". Bob re-clicks Dave at A6." },
+      { lane: "b", kind: "ok", text: "<code>SET A6 = 90</code>", set: { A6: "Dave · 90" } },
+    ], verdict: "✅ Correct, but every insert interrupts every editor. Bad UX on busy sheets." },
+    { name: "OT: transform by coordinator", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "rev 100: insert row 3", set: { A5: "Cara · 40", A6: "Dave · 50" } },
+      { lane: "b", text: "Bob's op says base rev 99. Coordinator transforms it past rev 100: row ≥ 3 → +1, so A5 → <b>A6</b>." },
+      { lane: "b", kind: "ok", text: "rev 101: <code>SET A6 = 90</code>", set: { A6: "Dave · 90" } },
+    ], verdict: "🏆 Bob's intent survives. OT only needed for structural ops (insert/delete row/col); plain cell edits stay simple LWW. <b>Or use stable row IDs instead of row numbers.</b>" },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🤝 Conflict merge", bad: "No order: each client applies ops as they arrive. <b>Screens diverge.</b>", good: "Lock cells while editing. Correct but turns collaboration into waiting.", great: "<b>Per-doc sequencer + per-cell LWW</b>, OT only for row/col inserts. CRDT if offline is in scope." },
+  { name: "🎯 Scaling coordination", bad: "One global sequencer for all sheets. One box for millions of docs.", good: "Shard by doc_id in a DB with row locks per cell. Lots of lock traffic.", great: "<b>One coordinator per doc</b> via consistent hashing + lease with epoch. Cross-doc coordination doesn't exist." },
+  { name: "💾 Storage", bad: "Store only current sheet state. No history, no replay, crash = guesswork.", good: "Store every op only. Opening an old busy sheet replays millions.", great: "<b>Op log as truth + snapshots every N ops</b>. Load = snapshot + tail." },
+  { name: "🚪 Late join / reconnect", bad: "Send the whole sheet on every reconnect.", good: "Special code paths for join, reconnect and failover.", great: "<b>One path for all</b>: snapshot at rev R + ops after R. The GoRedis PSYNC shape." },
+  { name: "∑ Formulas", bad: "Store computed results as truth. They drift from inputs.", good: "Recompute the whole sheet on every edit. Correct, slow.", great: "<b>Dependency DAG</b>: mark dirty, recompute in topological order, in a worker." },
+]);
+</script>
+</body>
+</html>

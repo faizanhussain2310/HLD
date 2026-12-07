@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design Google Sheets — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  /* ── architecture diagram ── */
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-lane:last-child { margin-bottom: 0; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 200px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.special { border-color: var(--pink); }
+  .node.special .tag { background: rgba(247,120,186,.15); color: var(--pink); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  /* ── simulator ── */
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.primary:hover { background: #388bfd; color: #fff; }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .mode-tabs { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .mode-tabs button { background: transparent; border: none; color: var(--muted); padding: 8px 14px; cursor: pointer; font-size: .76rem; font-family: monospace; }
+  .mode-tabs button.on { background: var(--panel2); color: var(--blue); }
+
+  .sim-grid2 { display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .sim-grid2 { grid-template-columns: 1fr; } }
+
+  .sheet { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .sheet-title { font-size: .72rem; font-family: monospace; color: var(--muted); margin-bottom: 8px; }
+  .sheet-title b { color: var(--text); }
+  table.sheet-grid { border-collapse: collapse; margin: 0; font-size: .82rem; }
+  .sheet-grid th { padding: 5px 10px; border: 1px solid var(--border); color: var(--muted); font-size: .66rem; font-family: monospace; background: var(--panel); text-align: center; font-weight: 400; }
+  .sheet-grid td { padding: 8px 10px; border: 1px solid var(--border); min-width: 64px; height: 40px; font-family: "SF Mono", Consolas, monospace; text-align: center; position: relative; transition: background .3s; }
+  .sheet-grid td.flash-red { background: rgba(248,81,73,.22); box-shadow: inset 0 0 0 1px var(--red); }
+  .sheet-grid td.flash-green { background: rgba(63,185,80,.18); box-shadow: inset 0 0 0 1px var(--green); }
+  .cell-alice { color: var(--blue); }
+  .cell-bob { color: var(--pink); }
+  .cell-both { background: linear-gradient(90deg, rgba(88,166,255,.16) 50%, rgba(247,120,186,.16) 50%); }
+  .cursor {
+    position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s;
+  }
+  .cursor.on { opacity: 1; }
+  .cursor .name {
+    position: absolute; bottom: calc(100% + 1px); left: -1px; font-size: .56rem; font-family: monospace;
+    padding: 1px 5px; border-radius: 3px 3px 3px 0; white-space: nowrap; line-height: 1.4;
+  }
+  .cursor.alice { box-shadow: inset 0 0 0 2px var(--blue); }
+  .cursor.alice .name { background: var(--blue); color: #0d1117; }
+  .cursor.bob { box-shadow: inset 0 0 0 2px var(--pink); }
+  .cursor.bob .name { background: var(--pink); color: #0d1117; }
+
+  .oplog { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; }
+  .oplog-title { font-size: .72rem; font-family: monospace; color: var(--muted); margin-bottom: 8px; }
+  .oplog-title b { color: var(--text); }
+  .oplog-list { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .op {
+    font-family: "SF Mono", Consolas, monospace; font-size: .68rem; padding: 5px 9px;
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+    display: flex; justify-content: space-between; gap: 8px; animation: popin .3s;
+  }
+  .op .who { font-weight: 700; }
+  .op.alice .who { color: var(--blue); }
+  .op.bob .who { color: var(--pink); }
+  .op .what { color: var(--muted); }
+  .op.win { border-color: var(--green); }
+  .op.win .what { color: var(--green); }
+  .op.lose { opacity: .45; text-decoration: line-through; }
+  .op.copy { border-color: var(--amber); }
+  @keyframes popin { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+  .sim-readout { margin-top: 12px; font-family: monospace; font-size: .78rem; color: var(--muted); min-height: 20px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+  .sim-readout b { color: var(--text); }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#req2">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#sim">4 · Concurrent Edit</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design Google Sheets</h1>
+  <p class="lead">The consistency question disguised as a productivity app. The entire interview lives in one place: <strong>two people edit the same cell at the same time — what happens?</strong> Everything else is commodity CRUD.</p>
+  <div class="hero-badges">
+    <span class="badge">45-min round</span>
+    <span class="badge">Core skill: <b>conflict resolution (LWW vs OT vs CRDT)</b></span>
+    <span class="badge">Difficulty: <b>1–2 YOE differentiator</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — scope deliberately</h2>
+  <p>One-line restatement: <em>"Many people edit one spreadsheet together, live."</em> The collaboration contract IS the non-functional requirement — say it out loud.</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>Multi-sheet grid</li>
+        <li><strong>Concurrent collaborative editing</strong> (the problem)</li>
+        <li>Formulas (<span class="mono">=SUM(A1:A9)</span> → recalc)</li>
+        <li>Sharing / permissions, version history</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Comments, charts → v2</li>
+        <li>Offline editing with later merge → the hardest version — <strong>scope it out loud, it doubles the problem</strong></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Consistency budget — the collaboration contract</span>
+    <ul style="margin:0">
+      <li><strong>No lost keystrokes, no locks</strong> for normal editing (per-character locking is unusable)</li>
+      <li><strong>Convergence</strong> — everyone ends at the same document, always</li>
+      <li><strong>Seeing someone else's edit in ~100–500ms is fine</strong> (it's not a phone call)</li>
+    </ul>
+  </div>
+
+  <div class="panel say">
+    <span class="label">Say this early — the shape of the problem</span>
+    The hard problem is <strong>coordination, not throughput</strong>: a handful of ops/sec/sheet, billions of idle sheets. Most sheets are tiny and edited by 1–5 people — the distribution is extreme. That's what makes the problem tractable.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="req2" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — coordination is per-document</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">1B</div><div class="d">docs</div></div>
+    <div class="stat c2"><div class="n">100M</div><div class="d">concurrently open</div></div>
+    <div class="stat c3"><div class="n">~100B</div><div class="d">per op (cell + value + revision)</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c4"><div class="n">millions</div><div class="d">ops / sec total — real but not extraordinary</div></div>
+    <div class="stat c1"><div class="n">10⁵×10²</div><div class="d">rows × cols × 10B sheets — the ceiling, mostly idle</div></div>
+    <div class="stat c2"><div class="n">1–5</div><div class="d">editors on the typical sheet</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    Total QPS is sliced into <strong>millions of tiny independent coordination problems</strong> — per-document coordination stays per-document. This is the per-account lock pattern from payments-upi.md as a mental model: <strong>partition, never coordinate globally</strong>. Cross-doc coordination simply doesn't exist.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — the skeleton</h2>
+  <p>Key move: the client <strong>never waits for the server to render your own keystroke</strong> — optimistic local application, server reconciliation later. Same principle as phone-first UX everywhere.</p>
+
+  <div class="arch">
+    <!-- WRITE LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">edit · per keystroke</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">Editor</div><div class="s">keeps a local model of the sheet — applies your edit instantly, zero-latency</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">⚙️</span><div class="t">Collaboration Service</div><div class="s">entry point — ACLs checked HERE, clients are hostile by default</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node special"><span class="icon">🎯</span><div class="t">Per-Doc Coordinator</div><div class="s">doc_id hashed → exactly ONE owner node — the single-writer-per-account pattern</div><span class="tag">SPECIAL</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">📜</span><div class="t">Op Log</div><div class="s">append-only ordered log per doc — THE source of truth, replayable</div><span class="tag">DATABASE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- BROADCAST LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">fan-out · ~100–500ms</span>
+      <div class="arch-row">
+        <div class="node queue"><span class="icon">📢</span><div class="t">Websocket Fan-out</div><div class="s">transformed/ordered ops broadcast to all live collaborators</div><span class="tag">MESSAGE QUEUE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node client"><span class="icon">📱</span><div class="t">Other Clients</div><div class="s">apply remote ops to their local models → everyone converges</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">∑</span><div class="t">Formula Engine</div><div class="s">cells form a DAG — dirty dependents recompute topologically, incrementally</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Snapshots</div><div class="s">doc state every N ops — reconstruction = snapshot + replay tail</div><span class="tag">DATABASE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- LATE JOIN LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">join / reconnect</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">🚪</span><div class="t">Late Joiner</div><div class="s">opens the doc after edits happened</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">📸</span><div class="t">Snapshot at rev R</div><div class="s">current state, fast load</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">+</span>
+        <div class="node db"><span class="icon">📜</span><div class="t">Ops &gt; R</div><div class="s">subscribe to the tail — the GoRedis PSYNC shape: snapshot + replay tail</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node client"><span class="icon">📱</span><div class="t">Live model</div><div class="s">same join-path as reconnect after offline</div><span class="tag">CLIENT</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>fan-out (async)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database / log (durable truth)</span>
+      <span><span class="swatch" style="background:var(--pink)"></span>special (single writer per doc)</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why one owner node per doc?</strong> The ordering problem collapses to single-writer per doc — hash doc_id → node, consistent hashing, failover moves the doc + its op log. This is the answer to "how does this scale": per-doc, not global. <em>Cross-doc coordination doesn't exist.</em></li>
+      <li><strong>Why an op log, not document state, as truth?</strong> History, replay, late-join, audit — events again. Version history IS the log; named versions are just markers in it.</li>
+      <li><strong>Why snapshots on top?</strong> Replaying 10M ops to load a doc is slow. Snapshot every N ops; reconstruction = snapshot + replay tail. Snapshots are derived — don't persist what you can recompute.</li>
+      <li><strong>Why optimistic local edits?</strong> Waiting for a server round-trip per keystroke is unusable. Local-first, reconcile after. The cost is conflicts — which is exactly what Section 4 is about.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="sim" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Concurrent edit simulator — where the round is won</h2>
+  <p>Alice and Bob both type into <strong>A1 at the same time</strong>. Pick a merge strategy and watch what every client ends up with.</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <div class="mode-tabs" id="mode-tabs">
+        <button data-mode="lww" class="on">LAST-WRITE-WINS</button>
+        <button data-mode="crdt">CRDT REGISTER</button>
+        <button data-mode="ot">OT (SEQUENCED)</button>
+        <button data-mode="copy">CONFLICTED COPY</button>
+      </div>
+      <button class="btn primary" id="btn-collide">⚡ Alice + Bob type "42" and "7" into A1</button>
+      <button class="btn reset" id="btn-reset">reset</button>
+    </div>
+    <div class="sim-grid2">
+      <div class="sheet">
+        <div class="sheet-title"><b>Google Sheet</b> · "Q3 budget" · rev <span id="sheet-rev">14</span></div>
+        <table class="sheet-grid">
+          <tr><th></th><th>A</th><th>B</th><th>C</th></tr>
+          <tr><th>1</th>
+            <td id="cell-a1">
+              <span id="a1-val" class="muted">"old"</span>
+              <div class="cursor alice" id="cur-alice"><span class="name">Alice</span></div>
+              <div class="cursor bob" id="cur-bob"><span class="name">Bob</span></div>
+            </td>
+            <td>120</td><td>340</td></tr>
+          <tr><th>2</th><td>80</td><td id="cell-b2">90</td><td>=SUM(A1:B2)</td></tr>
+          <tr><th>3</th><td>50</td><td>60</td><td id="cell-c3">410</td></tr>
+        </table>
+        <div class="sim-readout" id="cell-verdict" style="margin-top:10px">Pick a strategy, then collide the edits.</div>
+      </div>
+      <div class="oplog">
+        <div class="oplog-title"><b>Op log</b> · per-doc, append-only — THE source of truth</div>
+        <div class="oplog-list" id="oplog">
+          <div class="op"><span class="what">… rev 12: carol sets C3</span></div>
+          <div class="op"><span class="what">… rev 13: alice sets A1 = "old"</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="sim-readout" id="sim-readout">The op log is ordered by the per-doc coordinator — one node, one order, no global coordination.</div>
+  </div>
+
+  <h3>The four strategies, in plain words</h3>
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--amber)">Last-write-wins — the honest baseline, say it FIRST</span>
+      <p style="font-size:.88rem;margin:0">An op = (cell, value, revision). One edit wins, the loser gets an "overwritten" flash. Sheets are <strong>cell-addressed</strong>, not character streams — for most collaborative spreadsheet use, LWW is what actually ships. Knowing when you <em>don't</em> need OT is the senior move.</p>
+    </div>
+    <div class="panel">
+      <span class="label" style="color:var(--green)">CRDT register — the modern answer</span>
+      <p style="font-size:.88rem;margin:0">CRDT = a data structure designed so that <strong>no matter what order changes arrive in, everyone ends up with the same result</strong>. Each cell is a register; the higher <span class="mono">(timestamp, site-id)</span> wins — deterministic everywhere, no central sequencer needed. Enables offline merge for free.</p>
+    </div>
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">OT — Google's actual answer</span>
+      <p style="font-size:.88rem;margin:0">Ops get <strong>transformed against concurrent ops</strong> so every site applies them in a different order but converges. An op meant for revision 3, arriving at revision 7, gets transformed by ops 4–7 first. Needs a central sequencer (the per-doc coordinator).</p>
+    </div>
+    <div class="panel">
+      <span class="label" style="color:var(--red)">Conflicted copy — keep both, human decides</span>
+      <p style="font-size:.88rem;margin:0">Don't merge at all: keep both values, rename one ("conflicted copy from Bob's laptop"). The Dropbox answer for files — and the honest answer when values are semantically incompatible and no algorithm can pick.</p>
+    </div>
+  </div>
+
+  <div class="panel say">
+    <span class="label">The trade-off sentence to memorize</span>
+    "OT = simpler wire ops, needs a central sequencer; CRDT = heavier data, but no sequencer and offline-first falls out. For a spreadsheet — cell-addressed, mostly LWW-safe — I'd use per-cell CRDT registers, which are trivially correct, and only pay sequence-CRDT complexity in cell text editing." <em>Most candidates conflate Sheets with Docs; this sentence is the 1–2 YOE differentiator.</em>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>Per-cell LWW / CRDT registers</td><td>Full sequence CRDT / OT everywhere</td><td>Sheets are cell-addressed; per-cell merge is trivially correct; only cell text needs sequences.</td></tr>
+    <tr><td>Single coordinator per doc</td><td>Peer-to-peer merge (pure CRDT)</td><td>Simpler ops, centralized ordering; go pure-CRDT only if offline-first matters.</td></tr>
+    <tr><td>Op log + snapshots as truth</td><td>Document state as truth</td><td>History, replay, late-join, audit — events again.</td></tr>
+    <tr><td>Optimistic local edits</td><td>Server-confirmed edits</td><td>Zero-latency typing UX; reconciliation is the cost, accepted everywhere.</td></tr>
+    <tr><td>No locks while editing</td><td>Cell locks</td><td>Locks turn collaboration into turn-taking; users hold locks and leave for lunch; lock broadcast costs the same as ops anyway.</td></tr>
+    <tr><td>Derived formula values recomputed</td><td>Persist formula results as truth</td><td>Don't persist what you can derive — deterministic recompute from the same base state; cache for speed.</td></tr>
+  </table>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① The per-document coordinator</h3>
+    <p style="font-size:.9rem;margin:0">All ops for one doc go through one owner (hash of doc_id → node, consistent hashing, failover moves doc + op log). The sequencer/ordering problem collapses to single-writer per doc — the payments account-locking pattern. Cross-doc coordination doesn't exist. That's the whole scaling answer.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Op log + snapshots</h3>
+    <p style="font-size:.9rem;margin:0">Source of truth = per-doc append-only op log (event sourcing). Snapshot every N ops; reconstruction = snapshot + replay tail. Version history = the log itself; named versions = markers. Storage at 10B sheets: columnar snapshots in object storage + log tails; idle docs cost one snapshot.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ Formula recalc — a DAG problem</h3>
+    <p style="font-size:.9rem;margin:0">Cells form a dependency graph (<span class="mono">=SUM(B2:B9)</span> depends on B2:B9). An edit marks dependents dirty; recompute topologically, incrementally. Intermediate states are always "some valid prefix" — display converges.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ Realtime fan-out + late joiners</h3>
+    <p style="font-size:.9rem;margin:0">Collaborators on a doc = a websocket group; ops broadcast to the group (whatsapp.md machinery: presence, fan-out, acks). Late joiner: current snapshot + subscribe to ops from that revision — <strong>the GoRedis PSYNC join-path (snapshot + replay tail), literally the replication pattern</strong>. Say those words.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Offline editing (v2 — say the shape, don't design it)</h3>
+    <p style="font-size:.9rem;margin:0">Local edits accumulate as CRDT ops; on reconnect, sync = merge — CRDTs converge without a coordinator present. OT offline merge is a research project. One line: <em>"offline-first is why the industry moved to CRDTs."</em></p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑥ Why not lock the cell while editing?</h3>
+    <p style="font-size:.9rem;margin:0">Locks turn collaboration into turn-taking; users hold locks and leave for lunch; broadcasting lock-state has the same consistency cost as the ops themselves. Optimistic + merge beats pessimistic + locks at human-edit scale — the flash-sale inventory vs cart-holding argument, miniaturized.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — close every deep dive with one</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">Coordinator node dies</span>
+      Failover moves the doc's coordination to another node with the op log (snapshot + replay tail to recover state). Clients reconnect — the same late-joiner path. Seconds of pause, zero divergence: the log is the truth.
+    </div>
+    <div class="panel warn">
+      <span class="label">10,000 collaborators on one sheet</span>
+      Write coordination unchanged — one sequencer handles it. The ceiling is the pub/sub fan-out: broadcast becomes websocket-land; make most of the 10K read-mostly live viewers. Say which half breaks.
+    </div>
+    <div class="panel warn">
+      <span class="label">Formula references a mid-edit cell</span>
+      Ops are atomic per cell; recalc runs per committed revision. Intermediate states are always "some valid prefix" — the sheet is eventually recomputed, display converges. No torn reads by construction.
+    </div>
+    <div class="panel warn">
+      <span class="label">Websocket drops for one user</span>
+      Client buffers local ops; on reconnect, rejoin = snapshot + ops-since-my-revision. Missed ops replay from the log — the same path as a late joiner. No special recovery code.
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>Why not Google Docs-style OT?</summary>
+    <div class="body">Character-stream docs need sequence OT/CRDT; cell grids don't — <b>matching the conflict unit to the data's natural granularity is the design move</b>. Sheets conflict at cell level; Docs conflict at character level.</div>
+  </details>
+  <details>
+    <summary>Where is LWW wrong?</summary>
+    <div class="body">Two users type into different cells but the two values are semantically inconsistent. Merge fixes <i>representation</i>, not <i>meaning</i> — that's a product/UX problem (e.g. a warning), not a systems problem. SAY this boundary; it's rare maturity.</div>
+  </details>
+  <details>
+    <summary>Where do you store 10B sheets?</summary>
+    <div class="body">Columnar snapshots in object storage + log tails. Idle docs cost nothing beyond one snapshot — the extreme distribution (billions idle, a handful busy) is what makes this cheap.</div>
+  </details>
+  <details>
+    <summary>Two ops race to the coordinator — who wins?</summary>
+    <div class="body">The coordinator sequences: first to arrive gets the lower revision. LWW/CRDT decides the cell's final value deterministically ((ts, site-id) tiebreak) — same winner on every client, no negotiation.</div>
+  </details>
+  <details>
+    <summary>How do permissions work?</summary>
+    <div class="body">ACL per doc (reader/writer/owner), enforced at the collaboration service entry — NOT trusted from clients. Public link = a token-grant path. The boring part; one sentence, move on.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "The hard problem is one sentence: two people, one cell, same second — everything else is commodity CRUD. Coordination is per-document: one owner node per doc via consistent hashing, the same single-writer-per-account partitioning I use for payments. The op log is the source of truth, snapshots make loads fast, and the GoRedis PSYNC snapshot-plus-tail shape covers late joiners, reconnects, and failover. And a spreadsheet is cell-addressed, so per-cell CRDT registers give trivially-correct merge — I only pay sequence-CRDT complexity inside one cell's text."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — google sheets demo
+</footer>
+
+<script>
+(function () {
+  const A1 = document.getElementById("cell-a1");
+  const val = document.getElementById("a1-val");
+  const revEl = document.getElementById("sheet-rev");
+  const curA = document.getElementById("cur-alice");
+  const curB = document.getElementById("cur-bob");
+  const oplog = document.getElementById("oplog");
+  const readout = document.getElementById("sim-readout");
+  const verdict = document.getElementById("cell-verdict");
+  let mode = "lww", busy = false;
+
+  const STRATS = {
+    lww: {
+      verdict: '✗ <span class="bad">Bob\'s edit is <b>silently gone</b> — overwritten. Deterministic (log order decides), but one keystroke was lost. For most spreadsheet use, users accept this; knowing when you don\'t need OT is the senior move.</span>',
+      readout: 'LWW: the <b>coordinator\'s log order</b> decides — later append wins. One order, one winner, everyone converges to it. Cheap, predictable, loses one edit.',
+      end: (addOp) => {
+        endState('<span class="cell-bob">"7"</span>', 'flash-green');
+        addOp(15, 'bob', 'A1="7" ✓ rev 15', 'win');
+        addOp(16, 'alice', 'A1="42" — overwritten', 'lose');
+        revEl.textContent = "16";
+      }
+    },
+    crdt: {
+      verdict: '✓ <span class="good">Both edits were applied to the log — but the cell shows <b>Bob\'s "7"</b>. Winner = higher (timestamp, site-id): <b>(10:00:02.4, bob) beats (10:00:02.1, alice)</b>. Every client computes the same comparison locally → same winner everywhere. No edit is "lost" — Alice\'s value lives in the log/history.</span>',
+      readout: 'CRDT register = a cell value tagged with (timestamp, site-id). Merge rule: <b>higher (ts, site-id) wins</b> — deterministic on every client, no coordinator needed to pick. That\'s the whole trick: the DATA type is merge-safe by construction.',
+      end: (addOp) => {
+        endState('<span class="cell-bob">"7"</span>', 'flash-green');
+        addOp(15, 'alice', 'A1 ← "42" (ts .1, alice)', 'win');
+        addOp(16, 'bob', 'A1 ← "7" (ts .4, bob) ← wins', 'win');
+        revEl.textContent = "16";
+      }
+    },
+    ot: {
+      verdict: '✓ <span class="good">The coordinator sequenced both ops (rev 15, 16) and <b>transformed them against each other</b> before broadcast. Every client applies both ops <b>in log order</b> → identical final state. Convergence via transformation, not via merge rules in the data.</span>',
+      end: (addOp) => {
+        endState('<span class="cell-bob">"7"</span>', 'flash-green');
+        addOp(15, 'alice', 'A1="42" (transformed)', 'win');
+        addOp(16, 'bob', 'A1="7" (transformed)', 'win');
+        revEl.textContent = "16";
+      }
+    },
+    copy: {
+      verdict: '△ <span class="bad">No merge attempt at all: <b>both values kept</b> — A1 keeps "42", and a note says <b>"7 (conflicted copy from Bob)"</b>. Nothing is lost, nothing is silently overwritten — but a human has to decide. The honest answer when values are semantically incompatible.</span>',
+      end: (addOp) => {
+        endState('<span class="cell-alice">"42"</span> + <span class="cell-bob">"7"⚠</span>', 'flash-red');
+        addOp(15, 'alice', 'A1="42"', 'win');
+        addOp(16, 'bob', 'A1="7" → conflicted copy ⚠', 'copy');
+        revEl.textContent = "16";
+      }
+    }
+  };
+
+  function endState(html, flash) {
+    val.innerHTML = html;
+    A1.classList.add(flash);
+    setTimeout(() => A1.classList.remove(flash), 1500);
+  }
+
+  function addOp(rev, who, what, cls) {
+    const d = document.createElement("div");
+    d.className = "op " + who + (cls ? " " + cls : "");
+    d.innerHTML = '<span class="who">' + who + '</span><span class="what">' + what + '</span>';
+    oplog.appendChild(d);
+  }
+
+  function reset() {
+    busy = false;
+    val.innerHTML = '<span class="muted">"old"</span>';
+    revEl.textContent = "14";
+    curA.classList.remove("on"); curB.classList.remove("on");
+    oplog.innerHTML =
+      '<div class="op"><span class="what">… rev 12: carol sets C3</span></div>' +
+      '<div class="op"><span class="what">… rev 13: alice sets A1 = "old"</span></div>';
+    verdict.innerHTML = 'Pick a strategy, then collide the edits.';
+    readout.innerHTML = 'The op log is ordered by the per-doc coordinator — one node, one order, no global coordination.';
+    A1.className = "";
+  }
+
+  function collide() {
+    if (busy) return; busy = true;
+    reset();
+    curA.classList.add("on"); curB.classList.add("on");
+    readout.innerHTML = '<b>Both cursors are on A1 — both apply locally first</b> (optimistic, zero-latency) and send ops to the coordinator. Collision detected on arrival.';
+    setTimeout(() => { curA.classList.remove("on"); curB.classList.remove("on"); }, 1100);
+    setTimeout(() => STRATS[mode].end(addOp), 1100);
+    setTimeout(() => {
+      verdict.innerHTML = STRATS[mode].verdict;
+      readout.innerHTML = STRATS[mode].readout;
+      busy = false;
+    }, 1600);
+  }
+
+  document.getElementById("btn-collide").onclick = collide;
+  document.getElementById("btn-reset").onclick = reset;
+  document.querySelectorAll("#mode-tabs button").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll("#mode-tabs button").forEach(x => x.classList.remove("on"));
+      b.classList.add("on"); mode = b.dataset.mode; reset();
+    };
+  });
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

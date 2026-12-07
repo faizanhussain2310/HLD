@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "d4198aab-937a-43bf-83f3-c183aaada04a",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-rag-llm-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/rag-llm.html",
+  "specification": {
+    "sha256": "9b97561386dce56b843fe8b8b4f2a26bd9299e13257af752f9f22ce9ec17d807",
+    "bytes": 6218
+  },
+  "artifact": {
+    "sha256": "afa76f00ba0ae92d5ab3ce7fb0dd922d9e8e009cdc2a59e3265b91098691bbd4",
+    "bytes": 831004
+  }
+}

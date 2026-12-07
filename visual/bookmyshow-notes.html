@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design BookMyShow — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-lane:last-child { margin-bottom: 0; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 195px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.workers { border-color: var(--cyan); }
+  .node.workers .tag { background: rgba(57,210,224,.15); color: var(--cyan); }
+  .node.special { border-color: var(--pink); }
+  .node.special .tag { background: rgba(247,120,186,.15); color: var(--pink); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  /* ── seat simulator ── */
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.primary:hover { background: #388bfd; color: #fff; }
+  .btn.alice { border-color: var(--blue); color: var(--blue); }
+  .btn.alice:hover { background: rgba(88,166,255,.12); }
+  .btn.bob { border-color: var(--pink); color: var(--pink); }
+  .btn.bob:hover { background: rgba(247,120,186,.12); }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .toggle-row { display: flex; align-items: center; gap: 8px; font-size: .8rem; font-family: monospace; color: var(--muted); }
+  .sim-stage { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-height: 340px; padding: 18px; position: relative; overflow: hidden; transition: border-color .3s; }
+  .sim-stage.melt { border-color: var(--red); }
+  .seat-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; max-width: 560px; margin: 0 auto; }
+  .seat {
+    aspect-ratio: 1; border-radius: 7px; border: 1.5px solid var(--border); background: var(--panel2);
+    font-size: .58rem; font-family: monospace; color: var(--muted);
+    display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 1px;
+    transition: all .25s; position: relative;
+  }
+  .seat .id { font-weight: 700; font-size: .6rem; }
+  .seat .st { font-size: .48rem; letter-spacing: .05em; }
+  .seat.free:hover { border-color: var(--muted); cursor: default; }
+  .seat.picked { border-color: var(--cyan); color: var(--cyan); }
+  .seat.held { border-color: var(--amber); color: var(--amber); background: rgba(210,153,34,.12); }
+  .seat.held::after { content: "🔒"; position: absolute; top: 1px; right: 3px; font-size: .5rem; }
+  .seat.conflict { border-color: var(--red); color: var(--red); background: rgba(248,81,73,.18); animation: flash .5s 3; }
+  .seat.booked-a { border-color: var(--blue); color: var(--blue); background: rgba(88,166,255,.1); }
+  .seat.booked-b { border-color: var(--pink); color: var(--pink); background: rgba(247,120,186,.1); }
+  .seat.dbl { border-color: var(--red); color: #fff; background: rgba(248,81,73,.35); animation: flash .5s 4; }
+  @keyframes flash { 0%,100% { opacity: 1; } 50% { opacity: .4; } }
+  .screen-bar { text-align: center; font-family: monospace; font-size: .62rem; color: var(--muted); letter-spacing: .4em; text-transform: uppercase; padding-bottom: 4px; margin-bottom: 12px; border-bottom: 2px solid var(--border); max-width: 560px; margin-left: auto; margin-right: auto; }
+  .sim-readout { margin-top: 14px; font-family: monospace; font-size: .76rem; color: var(--muted); min-height: 40px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+  .lua-box { font-family: monospace; font-size: .68rem; color: var(--cyan); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px 14px; margin-top: 12px; white-space: pre; overflow-x: auto; }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#est">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#sim">4 · Seat-Race Simulator</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design BookMyShow</h1>
+  <p class="lead">The flash-sale design with <strong>seat-level inventory</strong>. Same skeleton — waiting room → admission → atomic reserve → payment hold → expiry release → reconciliation. What changes: a counter becomes a <strong>seat map</strong>, and two users racing the same good seats is the workload, not the edge case.</p>
+  <div class="hero-badges">
+    <span class="badge">45-min round</span>
+    <span class="badge">Core skill tested: <b>set-semantics atomic reserve + hold lifecycle</b></span>
+    <span class="badge">Difficulty: <b>flash-sale + seat-map deltas</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — the deltas that matter</h2>
+  <p>One-line restatement: <em>"Browse movies, open a seat map, hold seats, pay, done — never two people in one seat."</em></p>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>Browse movies → showtimes → <strong>seat map for a show</strong></li>
+        <li>Select seats → <strong>hold</strong> (7–10 min) → pay → confirmed</li>
+        <li>Per-show capacity strictly enforced</li>
+        <li>Cancellations → seats return to the map mid-sale (the "hot seat reappears")</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Waiting-room internals → identical to flash-sale design, reference it</li>
+        <li>Money path → payments design verbatim (idempotency, saga, reconciliation)</li>
+        <li>Recommendations, reviews → separate systems</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Consistency budget — state this early</span>
+    <ul style="margin:0">
+      <li><strong>Seat map display → advisory, may be 3–5s stale</strong> (fine ONLY because the reserve script re-checks)</li>
+      <li><strong>Reserve decision → strictly atomic</strong> (check-ALL-then-take-ALL, or nothing)</li>
+      <li><strong>Overbooking tolerance: ZERO</strong> — same as flash sale</li>
+    </ul>
+    "The display is advisory; the Lua script is the truth." — the sentence the whole design hangs on.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="est" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — same spike shape, seat edition</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">10M</div><div class="d">users browsing at 9am Friday when a big film opens</div></div>
+    <div class="stat c2"><div class="n">~50K</div><div class="d">seats / screening-day — gone in &lt;10 min</div></div>
+    <div class="stat c3"><div class="n">1000:1</div><div class="d">read:write before seat-map view (movie pages — identical for everyone, cacheable)</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c1"><div class="n">T=0</div><div class="d">tickets open 9am → thundering herd → sell-out in minutes</div></div>
+    <div class="stat c2"><div class="n">95%</div><div class="d">of 9am traffic is browsing, not buying — CDN absorbs it</div></div>
+    <div class="stat c4"><div class="n">~100K</div><div class="d">users polling the same show's seat map = hot key</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    Seat data per show is a few hundred seats × status — trivial storage. The hard parts are <strong>admission control + seat-level concurrency</strong>. And the contention is not uniform: <strong>the top ~10% of seats get 90% of the contention</strong> — users actively race the same good seats. Top seats are celebrity keys inside the show.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — the skeleton</h2>
+  <p>State the delta up front: "It's the flash-sale design with set-semantics instead of counter-semantics — admission before inventory, Redis as arbiter, DB as record, reconciliation as repair."</p>
+
+  <div class="arch">
+    <!-- GATE LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">the gate · 9am</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">10M Browsers</div><div class="s">95% browse movie/showtime pages — identical for everyone</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node special"><span class="icon">🌐</span><div class="t">CDN</div><div class="s">movie pages, showtimes, trailers — fully cached, never touches origin</div><span class="tag">SPECIAL</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🚪</span><div class="t">Waiting Room</div><div class="s">at T=0 only: INCR next_token → "you're #214,733" → waves → signed admission cookie</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🗺️</span><div class="t">Seat Map API</div><div class="s">serves the free-seat set — display only, advisory</div><span class="tag">SERVICE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- RESERVE LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">reserve · hot write</span>
+      <div class="arch-row">
+        <div class="node service"><span class="icon">⚙️</span><div class="t">Reserve API</div><div class="s">idempotent, rate limited, admission-cookie check</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">⚡</span><div class="t">Redis (Arbiter)</div><div class="s">free:{show} SET + holds hash — Lua: check ALL seats free, then take ALL. All-or-nothing</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">📮</span><div class="t">Kafka</div><div class="s">order.created events — burst buffer + replay for disputes</div><span class="tag">MESSAGE QUEUE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Postgres (Truth)</div><div class="s">bookings PENDING with expires_at — CAS settles every race</div><span class="tag">DATABASE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- LIFECYCLE LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">lifecycle</span>
+      <div class="arch-row">
+        <div class="node service"><span class="icon">💳</span><div class="t">Payment</div><div class="s">confirm → CAS: PENDING→CONFIRMED; lose the race to expiry → refund</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node workers"><span class="icon">⏰</span><div class="t">Expiry Layers</div><div class="s">keyspace-notify + delayed job + sweeper (the guarantee) — same three layers as flash sale</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node workers"><span class="icon">🔓</span><div class="t">Release Handler</div><div class="s">idempotent: CAS PENDING→CANCELLED, SADD seats back to free, publish seats.returned</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node workers"><span class="icon">🧮</span><div class="t">Reconciliation</div><div class="s">rebuilds free:{show} = all_seats − booked − live holds; DB is truth</div><span class="tag">WORKERS</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>queue (burst buffer)</span>
+      <span><span class="swatch" style="background:var(--green)"></span>cache (arbiter — atomic, rebuildable)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database (durable truth)</span>
+      <span><span class="swatch" style="background:var(--cyan)"></span>workers (consumers / jobs)</span>
+      <span><span class="swatch" style="background:var(--pink)"></span>special (CDN)</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why a SET of seats, not a counter?</strong> No DECR — the atomic op is "are S1,S4,S5 all free? → mark all held" across multiple keys, which means a Lua script (atomic = no other script runs between the check and the take). <em>DB row locks on seat rows would also be correct — but the click storm serializes at the DB; Redis takes the storm, Postgres writes only real bookings via Kafka.</em></li>
+      <li><strong>Why short-TTL CDN seat maps, not websockets for everyone?</strong> Display is advisory (the Lua reserve re-checks anyway), and CDN scales to 100K viewers free. Websockets for 10M live connections = a whole fleet. Push IS used post-admission, for the ~50K users mid-booking. <em>A live websocket push for everyone would also work — it's just 100× the infrastructure for a display that's allowed to be 5s stale.</em></li>
+      <li><strong>Why 7–10 min holds, not pay-first?</strong> Booking UX is longer than flash-sale (coupons, food add-ons, wallet+card splits). Holds convert way better than pay-first; expiry machinery handles abandonment. Cost: seats locked by tire-kickers — the honest trade.</li>
+      <li><strong>Why Kafka again?</strong> Order events are bursty at T=0 (sell-out in minutes), replay settles disputes ("I paid but my seats show as sold"), consumer-group lag is the backpressure signal sizing the admission waves. <em>RabbitMQ defensible; replay + burst headroom are the principled reasons — same argument as flash sale.</em></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="sim" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Seat map race simulator — where the round is won</h2>
+  <p>Alice and Bob both want seats in the same row. Race them, hold them, let them expire — then turn off atomicity and watch two people buy one seat.</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <button class="btn alice" id="btn-alice">👩 Alice picks A4+A5</button>
+      <button class="btn bob" id="btn-bob">👨 Bob picks A5+A6</button>
+      <button class="btn primary" id="btn-race">⚡ Race: both click at once</button>
+      <button class="btn" id="btn-expire">⏰ Holds expire (sweeper)</button>
+      <label class="toggle-row"><input type="checkbox" id="tgl-atomic"> NO atomicity (conflict disaster)</label>
+      <button class="btn reset" id="btn-reset">reset</button>
+    </div>
+    <div class="sim-stage" id="sim-stage">
+      <div class="screen-bar">screen this way</div>
+      <div class="seat-grid" id="seat-grid"></div>
+      <div class="lua-box" id="lua-box">-- free:{show} = SET of free seats · holds:{show} = HASH seat → (user, expiry)
+-- Lua: check ALL first, then take ALL — all-or-nothing</div>
+    </div>
+    <div class="sim-readout" id="sim-readout">Pick seats for Alice and Bob (they overlap on A5 — the common case), then race them.</div>
+  </div>
+
+  <div class="panel say">
+    <span class="label">Framing sentence — memorize this</span>
+    "Two users racing the same good seats isn't an edge case, it's the workload — top seats are celebrity keys inside the show. The seat map is advisory; the Lua check-all-then-take-all is the truth."
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>Redis SET + Lua all-or-nothing reserve</td><td>DB row locks on seat rows</td><td>Check-all-then-take-all must be atomic; DB works but serializes show-level contention; Redis absorbs the click storm.</td></tr>
+    <tr><td>Short-TTL CDN seat map</td><td>Live websocket push for everyone</td><td>Display is advisory (Lua re-checks); CDN scales to 100K viewers; push only for users mid-booking.</td></tr>
+    <tr><td>7–10 min hold</td><td>Pay-first, no hold</td><td>Holds convert way better; expiry machinery handles abandonment. Cost: seats locked by tire-kickers.</td></tr>
+    <tr><td>Wave admission at T=0</td><td>FCFS</td><td>Same as flash sale: FCFS collapses the stack.</td></tr>
+    <tr><td>CAS on the booking row for every race</td><td>Wall-clock arbitration</td><td>Pay at 9:12:59 vs expiry at 9:13:00 — only a conditional UPDATE (PENDING→X) can decide; clocks lie.</td></tr>
+    <tr><td>Priority re-entry on expiry loss</td><td>Back of the queue</td><td>User who lost seats at expiry rejoins at the front — a fairness patch worth stating unprompted.</td></tr>
+  </table>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① The reserve Lua script — two loops, not one</h3>
+    <p style="font-size:.9rem;margin:0">Loop 1 checks ALL requested seats are free; loop 2 takes them ALL. Check-and-take per seat would leave partial holds (S1 held but S4 gone = broken booking). Conflicts return a clean CONFLICT with the seat ids that vanished — the client re-renders the map. One round trip, atomic, no partial states.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Seat map reads at 100K viewers</h3>
+    <p style="font-size:.9rem;margin:0">100K users polling the same show's map = one hot key. Layers: Redis replicas (reads scale horizontally) → CDN with 3–5s TTL (display is advisory) → compact seat-diff websocket feed for locked-in users mid-booking. Pick: CDN short-TTL + Lua as arbiter.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ Hold lifecycle — seat semantics on flash-sale machinery</h3>
+    <p style="font-size:.9rem;margin:0">TTL 7–10 min → pay: CAS <span class="mono">PENDING→CONFIRMED</span>, seats go BOOKED. Expire: three-layer detection (keyspace notify + delayed job + sweeper), CAS <span class="mono">PENDING→CANCELLED</span>, SADD seats back to free, publish <span class="mono">seats.returned</span> — the "2 seats just reappeared" moment every moviegoer has seen.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ The wait-time fairness question</h3>
+    <p style="font-size:.9rem;margin:0">"Why is my 7-min hold fairer than FCFS?" Answer honestly: holds trade map throughput for payment-completion rate. Alternatives: shorter hold (5 min), pay-first-then-pick (terrible UX), or hold-release with priority re-entry — the fairness patch worth stating.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Refunds — the money half reuses payments verbatim</h3>
+    <p style="font-size:.9rem;margin:0">Seat release is the cheap half. Refund correctness is the expensive half: idempotency key, saga refund, reconciliation against the payments provider — the payments-upi design drops in unmodified. Say that; it shows you know designs compose.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — close every deep dive with one</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">Two users click the same seat at the same millisecond</span>
+      Lua serializes the two scripts: one OK, one clean CONFLICT with the updated map. No partial holds, no double-booking. The display both saw may have been stale — that's fine, it was only advisory.
+    </div>
+    <div class="panel warn">
+      <span class="label">Hold expires while the user is on the payment screen</span>
+      The classic race. CAS on the booking row decides: expiry flips PENDING first → the payment confirm sees 0 rows → refund fires. Payment flips first → expiry handler sees 0 rows → no-op. Never wall clocks.
+    </div>
+    <div class="panel warn">
+      <span class="label">Redis dies mid-sale</span>
+      Atomicity never at risk — Lua decided every completed reserve atomically. Recovery: reconciliation rebuilds <span class="mono">free:{show} = all_seats − booked − live holds</span> from DB truth. Seats held at crash reappear after the sweeper cancels their PENDING bookings.
+    </div>
+    <div class="panel warn">
+      <span class="label">Sell-out in 3 minutes, traffic collapses</span>
+      Ladder down: waiting room drains and disarms, CDN absorbs the browse tail, consumer groups drain Kafka, workers scale in. The spike shape is predictable — that's what makes the fleet elastic rather than over-provisioned.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>Why not just lock seat rows in Postgres?</summary>
+    <div class="body">Correct but the click-storm serializes at the DB — every seat check becomes a row-lock round trip while 100K users hammer the same show. Redis takes the storm atomically; Postgres writes only real bookings via Kafka at its own pace.</div>
+  </details>
+  <details>
+    <summary>How do seat maps stay fresh for 100K viewers?</summary>
+    <div class="body">Short-TTL CDN (3–5s) + Redis replicas + compact diffs for mid-booking users over websockets. Advisory display + atomic reserve makes staleness safe — the reserve call re-checks everything anyway.</div>
+  </details>
+  <details>
+    <summary>The waiting-room poll storm — 10M users polling every 5s = 2M req/s. Why doesn't it kill you?</summary>
+    <div class="body">The polled page is IDENTICAL for millions of people → cacheable → ~99% answered by CDN edge servers in memory. Origin only refreshes one integer ("how far is the line"). Jitter (random 3–7s) prevents polls synchronizing into waves. Websockets lose pre-admission (10M live connections = a fleet); polling rides free on CDN. Cloudflare/AWS literally sell "Waiting Room" as a product.</div>
+  </details>
+  <details>
+    <summary>The signed admission cookie — why is it safe?</summary>
+    <div class="body">value = "token 214733, event X, expires 9:15", stamp = HMAC(server_secret, value). The booking API recomputes the stamp — no DB lookup, math proves it. Forging "admitted=true" is impossible without the secret; the cookie can't be reused for another event or after expiry.</div>
+  </details>
+  <details>
+    <summary>Why holds, not sales? Why CAS everywhere?</summary>
+    <div class="body">Never lock inventory behind a payment in progress — lock it behind a 10-minute promise; expiry machinery catches the liars. Every race is settled by a conditional UPDATE on status; one path flips PENDING first, the other sees 0 rows and behaves (refund / no-op).</div>
+  </details>
+  <details>
+    <summary>Sell-out in 3 minutes — what happens to the fleet?</summary>
+    <div class="body">Ladder down: waiting room drains, CDN absorbs the browse tail, consumers drain the queue. The spike shape is knowable in advance — elastic scale-down is the payoff for designing the spike away with admission control.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "It's the flash-sale design with set-semantics instead of counter-semantics — admission before inventory, Redis as arbiter, DB as record, reconciliation as repair. The seat map is advisory; the Lua check-all-then-take-all is the truth. Holds are 10-minute promises backed by three-layer expiry detection and CAS on the booking row. And the money path reuses the payments design verbatim — idempotency, saga, reconciliation."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — bookmyshow demo · pairs with flash-sale.html (the base design) & payments-upi.html (the money path)
+</footer>
+
+<script>
+(function () {
+  const N = 40;
+  let seats = []; // {state: 'free'|'held'|'booked', holder: 'a'|'b', picked: bool}
+  let atomic = true, busy = false;
+  const el = id => document.getElementById(id);
+  const grid = el("seat-grid");
+  const stage = el("sim-stage");
+  const readout = el("sim-readout");
+  const luaBox = el("lua-box");
+  const tgl = el("tgl-atomic");
+
+  const LUA_DEFAULT = "-- free:{show} = SET of free seats · holds:{show} = HASH seat → (user, expiry)\n-- Lua: check ALL first, then take ALL — all-or-nothing";
+
+  function build() {
+    grid.innerHTML = "";
+    seats = [];
+    for (let i = 0; i < N; i++) {
+      seats.push({ state: "free", holder: null });
+      const s = document.createElement("div");
+      s.className = "seat free";
+      const row = String.fromCharCode(65 + Math.floor(i / 10));
+      const num = (i % 10) + 1;
+      s.innerHTML = '<span class="id">' + row + num + "</span><span class=\"st\">" + (row + num) + "</span>";
+      grid.appendChild(s);
+    }
+    render();
+  }
+  function seatEl(i) { return grid.children[i]; }
+  function render() {
+    for (let i = 0; i < N; i++) {
+      const s = seats[i], e = seatEl(i);
+      let cls = "seat";
+      if (s.state === "free") cls += " free";
+      else if (s.state === "picked") cls += " picked";
+      else if (s.state === "held") cls += " held";
+      else if (s.state === "booked") cls += s.holder === "a" ? " booked-a" : " booked-b";
+      e.className = cls;
+      const st = e.querySelector(".st");
+      st.textContent = s.state === "held" ? "HELD" : s.state === "booked" ? "BOOKED" : "free";
+    }
+  }
+  function mark(list, cls, txt) {
+    list.forEach(i => {
+      const e = seatEl(i);
+      e.classList.add(cls);
+      if (txt) { const st = e.querySelector(".st"); st.textContent = txt; }
+    });
+  }
+  function unmark(list, cls) { list.forEach(i => seatEl(i).classList.remove(cls)); }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // A4 = row A seat 4 → index 3; A5 → 4; A6 → 5
+  const A_PICK = [3, 4], B_PICK = [4, 5];
+  const OVERLAP = 4; // A5
+
+  async function pick(user, picks) {
+    if (busy) return;
+    busy = true;
+    const who = user === "a" ? "Alice" : "Bob";
+    mark(picks, "picked", "picked");
+    readout.innerHTML = who + " selects " + picks.map(i => seatEl(i).querySelector(".id").textContent).join(", ") + "…";
+    await sleep(700);
+    busy = false;
+  }
+
+  async function reserve(user, picks) {
+    const who = user === "a" ? "Alice" : "Bob";
+    const other = user === "a" ? "Bob" : "Alice";
+    const otherPicks = user === "a" ? B_PICK : A_PICK;
+    if (atomic) {
+      luaBox.textContent = "-- " + who + "'s reserve: Lua (atomic — no other script runs between check and take)\n" +
+        "for s in picks: SISMEMBER free:{show} s?  → all free ✓\n" +
+        "for s in picks: SREM free s; HSET holds s → (" + who + ", +10min)\nreturn OK";
+      const conflict = picks.filter(i => seats[i].state === "held" || seats[i].state === "booked");
+      await sleep(900);
+      if (conflict.length === 0) {
+        picks.forEach(i => { seats[i].state = "held"; seats[i].holder = user; });
+        render();
+        readout.innerHTML = "✓ <span class='good'>" + who + " holds " + picks.map(i => seatEl(i).querySelector(".id").textContent).join("+") + " for 10 min. Seats turn amber 🔒 — payment pending, expiry sweeper armed.</span>";
+      } else {
+        mark(conflict, "conflict", "GONE");
+        await sleep(1600);
+        unmark(conflict, "conflict");
+        render();
+        readout.innerHTML = "△ <span class='bad'>CONFLICT: " + other + " took " + conflict.map(i => seatEl(i).querySelector(".id").textContent).join(",") + " first. " + who + " gets a clean error + updated map — re-pick. No partial holds: that's the two-loop Lua script.</span>";
+      }
+    } else {
+      luaBox.textContent = "-- NO atomicity: check-then-take is two separate steps\n" +
+        "check free? ✓   →  (another request slips in here)\n  take seats";
+      await sleep(900);
+      picks.forEach(i => { seats[i].state = "held"; seats[i].holder = user; });
+      render();
+      // the disaster: overlap seat gets double-held
+      const ov = picks.filter(i => otherPicks.includes(i) && seats[i].state === "held");
+      if (ov.length) {
+        await sleep(500);
+        mark(ov, "dbl", "×2");
+        stage.classList.add("melt");
+        readout.innerHTML = "✗ <span class='bad'>DOUBLE-BOOKED: both " + who + " and " + other + " think they hold " + ov.map(i => seatEl(i).querySelector(".id").textContent).join(",") + ". Two paid bookings, one physical seat, a refund and an angry customer. This is why the reserve must be ONE atomic script.</span>";
+      } else {
+        readout.innerHTML = "✓ <span class='good'>" + who + " holds the seats — but nothing stopped a race. Try the Race button to see it break.</span>";
+      }
+    }
+  }
+
+  async function race() {
+    if (busy) return;
+    if (!atomic) {
+      // no atomicity: both check (all free at check time), both take → overlap double-held
+      busy = true;
+      luaBox.textContent = "-- NO atomicity: both requests check A5 free, BOTH pass, both take\ncheck A4,A5 free? ✓  │  check A5,A6 free? ✓\n      take A4,A5      │      take A5,A6";
+      readout.innerHTML = "👩 Alice and 👨 Bob click at the same millisecond. Without an atomic script, both checks see A5 free…";
+      await sleep(1100);
+      A_PICK.forEach(i => { seats[i].state = "held"; seats[i].holder = "a"; });
+      B_PICK.forEach(i => { if (seats[i].holder !== "a" || seats[i].state !== "held") { seats[i].state = "held"; seats[i].holder = "b"; } });
+      render();
+      await sleep(500);
+      mark([OVERLAP], "dbl", "×2");
+      stage.classList.add("melt");
+      readout.innerHTML = "✗ <span class='bad'>DISASTER: A5 held by BOTH Alice and Bob — both pay, one seat. Two refunds, one angry customer, one support ticket. Check-then-take without atomicity is a broken design.</span>";
+      busy = false;
+      return;
+    }
+    busy = true;
+    luaBox.textContent = "-- Race: two Lua scripts arrive together — Redis runs them one after another\n" +
+      "Alice's script: check A4,A5 free ✓ → take both → OK\n" +
+      "Bob's script:   check A5… GONE → return CONFLICT(A5)";
+    readout.innerHTML = "👩 Alice and 👨 Bob click at the same millisecond. Redis executes the two Lua scripts serially — no interleaving possible…";
+    await sleep(1200);
+    A_PICK.forEach(i => { seats[i].state = "held"; seats[i].holder = "a"; });
+    render();
+    await sleep(700);
+    mark([OVERLAP], "conflict", "GONE");
+    readout.innerHTML = "△ <span class='bad'>Alice wins A4+A5. Bob gets CONFLICT naming A5 + a fresh map — he re-picks instantly. No partial holds, no double-booking. This exact race is the COMMON case on good seats.</span>";
+    await sleep(1900);
+    unmark([OVERLAP], "conflict");
+    render();
+    busy = false;
+  }
+
+  async function expire() {
+    if (busy) return;
+    const held = seats.map((s, i) => s.state === "held" ? i : -1).filter(i => i >= 0);
+    if (held.length === 0) { readout.innerHTML = "△ No active holds — race or reserve first."; return; }
+    busy = true;
+    luaBox.textContent = "-- Sweeper (every 30–60s, the guarantee — notifications are just an optimization):\n" +
+      "SELECT id FROM bookings WHERE status='PENDING' AND expires_at < now()\n" +
+      "UPDATE bookings SET status='CANCELLED' WHERE id=? AND status='PENDING'  -- CAS\n" +
+      "rows=1 → SADD free:{show} seats; SREM buyer; publish seats.returned";
+    readout.innerHTML = "⏰ 10 minutes pass — nobody paid. Three detection layers fire (keyspace notify + delayed job + sweeper); the sweeper is the guarantee…";
+    await sleep(1400);
+    held.forEach(i => { seats[i].state = "free"; seats[i].holder = null; });
+    mark(held, "picked", "BACK");
+    render();
+    readout.innerHTML = "✓ <span class='good'>Holds released — " + held.map(i => seatEl(i).querySelector(".id").textContent).join(", ") + " reappear on the map mid-sale. Every moviegoer has seen this flash. Free seats return atomically; the map refreshes for everyone watching.</span>";
+    await sleep(1800);
+    unmark(held, "picked");
+    render();
+    busy = false;
+  }
+
+  function reset() {
+    build();
+    stage.classList.remove("melt");
+    luaBox.textContent = LUA_DEFAULT;
+    readout.innerHTML = "Pick seats for Alice and Bob (they overlap on A5 — the common case), then race them.";
+    busy = false;
+  }
+
+  el("btn-alice").onclick = () => pick("a", A_PICK).then(() => reserve("a", A_PICK));
+  el("btn-bob").onclick = () => pick("b", B_PICK).then(() => reserve("b", B_PICK));
+  el("btn-race").onclick = race;
+  el("btn-expire").onclick = expire;
+  el("btn-reset").onclick = reset;
+  tgl.onchange = () => { atomic = !tgl.checked; reset(); };
+
+  build();
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

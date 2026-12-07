@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Distributed Cache: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">⚡ Distributed Cache</div>
+  <a class="notes" href="distributed-cache-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>A million reads a second.<br>Nodes die. Nothing breaks.</h1>
+  <p>A hash map is easy. The interview is <b>partitioning, hot keys and stale data</b>, argued from one sentence: <i>it's a cache, not the source of truth.</i></p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>consistent hashing + hot keys + invalidation</b></span><span class="pill">🧭 your edge: you built GoRedis</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"get / set / delete with TTL, sub-millisecond, millions of QPS, survives node failures."</i> Then say: <b>"a cache, not a source of truth."</b></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🔑"><code>get / set / delete</code></li><li data-i="⏰">TTL: values expire on schedule</li><li data-i="➕">Add / remove nodes with no downtime</li><li data-i="🧹">Evict when memory is full</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡">p99 &lt; 1ms on a hit</li><li data-i="📈">1M+ reads/s, scale out</li><li data-i="🧯">No single point of failure</li><li data-i="⚖️"><b>Availability over consistency</b>: stale for seconds is OK, bounded by TTL</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="💾">Durability: that's a database</li><li data-i="🔍">Queries, joins, scans</li><li data-i="📣">Pub/sub, Lua, transactions (v2)</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Can we lose cached data?</div><div class="b"><b>Yes.</b> Loss = a cold miss, not corruption. That allows async replication and approximate eviction.</div></div></div>
+    <div class="flip"><div><div class="f">How stale may a read be?</div><div class="b">Seconds. Writes delete the key; TTL caps anything we miss.</div></div></div>
+    <div class="flip"><div><div class="f">Smart client or proxy?</div><div class="b"><b>Smart client</b> (Redis Cluster style): no extra hop. Proxy (Twemproxy) if many languages.</div></div></div>
+    <div class="flip"><div><div class="f">Value sizes?</div><div class="b">~1KB average, cap at 1MB. Big values block a single-threaded node.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: small data, huge QPS</h2>
+  <p class="sub">Drag the sliders. Memory is rarely the limit. Ops per node and the one hot key are.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    One node does <b>~100K ops/s</b> (single-threaded event loop; GoRedis measured 100K+). So 1M QPS needs 10–20 nodes, and nodes join and leave <b>all the time</b>. That's why you need a consistent-hash ring. And one viral key can't be split by any hash: it needs its own fix.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what the cache holds, and what it reads from</h2>
+  <p class="sub">There's no schema in a KV cache, so the "tables" are the structures each node keeps: the entries, the ring, the replication backlog, plus the source DB it fills from. Five of them, because each one answers one question: where is the key, what is its value, when does it die, how does a replica catch up, and what is the truth.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/distributed-cache.html" title="distributed-cache architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/distributed-cache.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one key, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. A miss, a fill, a hit, then a price change. The cards show <b>what's in each store</b>. <b>Click any box</b> to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: readers and writers on one key</h2>
+  <p class="sub">Step through tick by tick and watch the key in the middle.</p>
+  <span class="k">Race 1: a slow reader refills the cache after a writer changed the price</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: a hot key expires and 1,000 requests miss at once</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🧭</span><b>Cache, not truth.</b> Loss is a cold miss. That allows async replication and approximate LRU.</div>
+    <div><span>💍</span><b>Consistent ring + virtual nodes</b>: adding a node moves ~1/N keys, not all of them.</div>
+    <div><span>🔥</span><b>Hot key ladder</b>: L1 for a second → copy key to K nodes → edge.</div>
+    <div><span>🌊</span><b>Stampede</b>: singleflight, stale-while-revalidate, jittered TTLs.</div>
+    <div><span>🗑️</span><b>On write, delete; don't set.</b> CDC sends the delete; leases stop stale refills; TTL is the safety net.</div>
+    <div><span>🪞</span><b>Quorum failover + PSYNC</b>: promote the replica, catch up only the missing tail.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Everything follows from one sentence: it's a cache, not a source of truth, so loss is a cold miss. Keys sit on a consistent-hash ring with virtual nodes, so a node change moves about 1/N of keys. A smart client routes with no proxy hop. Replication is async; a quorum promotes replicas, and PSYNC-style partial resync catches up the tail, the way I built it in GoRedis. Hot keys get an L1 and K copies; expiring hot keys get singleflight. Writes delete, CDC delivers the delete, leases block stale refills, and TTL caps whatever slips through."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "keys", label: "Keys stored", min: 10e6, max: 2e9, step: 10e6, value: 100e6, fmt },
+    { id: "size", label: "Avg value + key + overhead", min: 100, max: 10000, step: 100, value: 1000, fmt: x => x + " B" },
+    { id: "qps", label: "Reads per second (peak)", min: 100e3, max: 10e6, step: 100e3, value: 1e6, fmt },
+    { id: "node", label: "Ops/s one node handles", min: 50e3, max: 300e3, step: 10e3, value: 100e3, fmt },
+    { id: "ram", label: "Usable RAM per node", min: 16, max: 256, step: 16, value: 64, fmt: x => x + " GB" },
+    { id: "hot", label: "Share of reads on ONE key", min: 0, max: 50, step: 1, value: 5, fmt: x => x + "%" },
+  ],
+  compute: v => {
+    const data = v.keys * v.size, byMem = Math.ceil(data / (v.ram * 1e9)), byOps = Math.ceil(v.qps * 1.1 / v.node);
+    const n = Math.max(byMem, byOps), hot = v.qps * v.hot / 100;
+    return [
+      { v: bytes(data), l: "dataset in RAM", h: "fits in memory: the whole point" },
+      { v: byMem, l: "nodes for memory" },
+      { v: byOps, l: "nodes for ops (+10%)", h: byOps > byMem ? "ops, not memory, sets the node count" : "memory sets the node count", hot: byOps > byMem },
+      { v: n * 2, l: "nodes incl. 1 replica each" },
+      { v: fmt(hot) + "/s", l: "reads on ONE key", h: hot > v.node ? "🔥 one node can't serve it → L1 + key copies" : "one node copes", pct: hot / v.node * 100, hot: hot > v.node },
+      { v: Math.round(n / (n + 1) * 100) + "% vs " + Math.round(100 / (n + 1)) + "%", l: "keys moved on +1 node: mod N vs ring", h: "mod N wipes the cache", hot: true },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Redis Cluster", verdict: "yes", tag: "PICK", why: "16,384 hash slots across nodes, smart clients, async replicas, automatic failover. Rich types and TTLs. The default answer." },
+    { name: "Memcached", verdict: "side", tag: "ALSO OK", why: "Multi-threaded, dead simple, great for plain blobs. No replication or persistence, so a dead node is a cold shard." },
+    { name: "Build it (GoRedis-style)", verdict: "side", tag: "IF ASKED", why: "Event loop + hash table + expiry + PSYNC replication. This is what the round actually asks you to design. Say you built one." },
+    { name: "Just read the DB", verdict: "no", tag: "NO", why: "1M reads/s on Postgres needs dozens of replicas at 2–10ms each. A cache does it on a handful of nodes at 0.3ms." },
+    { name: "Cassandra as the cache", verdict: "no", tag: "NO", why: "Disk-based LSM, ms latency. Good durable KV, wrong tool for sub-ms." },
+    { name: "etcd / ZooKeeper", verdict: "side", tag: "CONTROL PLANE", why: "Holds the ring and leader election with a quorum. Tiny data, strong consistency, never on the read path." },
+  ],
+  tables: [
+    { name: "entries (per node)", store: "RAM", short: "the hash map", purpose: "Each node's in-memory hash table. Key → value, plus what eviction and expiry need.",
+      cols: [["key", "bytes", "product:42", "PK"], ["value", "bytes", "≤ 1MB cap"], ["expires_at", "int64 ms", "absolute time, set from TTL"], ["lru_clock", "24 bits", "last access, for approximate LRU"], ["lease", "int64 NULL", "token handed to the one refiller"]],
+      rows: [["key", "value", "expires_at"], ["product:42", "{price: 899}", "+300s"], ["session:abc", "{user: ravi}", "+1800s"]],
+      note: "Expiry: lazy check on read <b>plus</b> a background sweep that samples random keys (production Redis does both). Eviction: sample 5 keys, drop the oldest." },
+    { name: "ring", store: "etcd", short: "who owns what", purpose: "The consistent-hash ring. Each node owns 100–200 virtual points so load stays even. Clients cache it and route directly.",
+      cols: [["vnode_hash", "uint32", "point on the ring", "PK"], ["node_id", "TEXT", "shard-7"], ["ring_version", "INT", "v12, bumped on every change"]],
+      rows: [["vnode_hash", "node", "version"], ["0x0A3F…", "shard-7", "12"], ["0x0B10…", "shard-3", "12"]],
+      note: "Key goes to the first vnode clockwise from <code>hash(key)</code>. Add a node → it takes small arcs from many nodes, ~1/N of keys move." },
+    { name: "replication backlog", store: "RAM", short: "PSYNC tail", purpose: "A ring buffer of recent writes on each primary. A replica that blinked asks <b>\"from offset X\"</b> and gets only the tail.",
+      cols: [["replid", "TEXT", "this primary's history id", "PK"], ["offset", "int64", "bytes written so far"], ["buffer", "1–64MB", "recent commands"]],
+      note: "Offset still in the buffer → partial resync. Too old or replid changed → full sync (snapshot + tail). The exact shape you built in GoRedis." },
+    { name: "hot copies", store: "RAM", short: "split one hot key", purpose: "A viral key copied to K nodes as <code>product:42#1 … #5</code>. Clients read a random copy.",
+      cols: [["key", "product:42#i", "i in 1..K, lands on different nodes"], ["value", "same as base", ""], ["TTL", "short", "writes must delete all K"]],
+      note: "Only for keys a hot-key detector flags (top-K sketch on each node). Don't do it for everything: writes now cost K deletes." },
+    { name: "products", store: "PG", short: "the truth", purpose: "The source DB the cache fills from. Its binlog/WAL feeds CDC, which sends invalidations.",
+      cols: [["product_id", "BIGINT", "", "PK"], ["price", "BIGINT", "paise"], ["version", "BIGINT", "bumped every update"], ["updated_at", "TIMESTAMPTZ", ""]],
+      rows: [["product_id", "price", "version"], ["42", "89900", "8"]],
+      note: "Cache key = <code>product:{id}</code>. The <code>version</code> lets a SET refuse to overwrite a newer value." },
+  ],
+});
+
+/* ───── journey ───── */
+const A = "📱 App L1", S = "⚡ Shard 7", R = "🪞 Replica 7′", D = "🗄️ DB", C = "🛰️ Control plane";
+SD.journey(document.getElementById("journey"), {
+  key: "distributed-cache",
+  hops: [
+    { id: "app", icon: "📱", name: "App + L1", sub: "tiny local cache", type: "client", about: {
+        what: "The product service. It keeps a tiny in-process L1 cache with a <b>1s TTL</b> before asking the cluster.",
+        why: "A hot key read 500K times a second becomes a few reads per pod per second. The L1 soaks up skew.",
+        fails: "L1 may be up to 1s stale after a write. That's the price; keep the TTL short.",
+        analogy: "The notepad on your desk. Faster than walking to the filing room, but you rewrite it often." } },
+    { id: "client", icon: "🧠", name: "Smart client", sub: "knows the ring", type: "service", about: {
+        what: "A library in the app. It hashes the key, looks up the ring, and talks <b>straight to the owner node</b>.",
+        why: "No proxy means one less network hop on a million reads a second.",
+        fails: "Stale ring after a node change → node replies MOVED → client refreshes the ring and retries.",
+        analogy: "Knowing which shelf a book is on instead of asking the front desk each time." } },
+    { id: "shard", icon: "⚡", name: "Shard 7", sub: "primary, in RAM", type: "cache", about: {
+        what: "One of 16 nodes. A single-threaded event loop over a hash table: ~100K ops/s, sub-ms.",
+        why: "One thread means no locks and no races. The work is network-bound, so threads wouldn't help much.",
+        fails: "Node dies → quorum promotes its replica in seconds. Lost un-replicated writes = cold misses.",
+        analogy: "One cashier who never multitasks, but is very, very fast." } },
+    { id: "replica", icon: "🪞", name: "Replica 7′", sub: "async copy", type: "cache", about: {
+        what: "Gets every write from shard 7 a few ms later, <b>without the primary waiting</b>.",
+        why: "Sync replication would add a network round trip to every write. For a cache, losing the last few ms is fine.",
+        fails: "Replica blinks → PSYNC from its offset, just the tail. Too far behind → full sync.",
+        analogy: "An understudy who knows the lines, maybe missing the last sentence." } },
+    { id: "db", icon: "🗄️", name: "Source DB", sub: "the truth", type: "db", about: {
+        what: "Postgres with the real product rows. The cache fills from here on a miss.",
+        why: "It's the only thing that must be right. A dead cache costs latency, never correctness.",
+        fails: "DB down → cache hits keep serving; misses fail fast through a circuit breaker.",
+        analogy: "The master record. The cache is a photocopy." } },
+    { id: "inval", icon: "📨", name: "Invalidator", sub: "CDC → DEL", type: "queue", about: {
+        what: "Reads the DB's change stream (Debezium on the WAL) and sends <code>DEL product:42</code> when a row changes.",
+        why: "App code forgets to invalidate. The WAL never forgets. And DEL is safer than SET: the next read fetches fresh.",
+        fails: "Invalidator down → it resumes from its saved WAL offset. Meanwhile TTL caps the staleness.",
+        analogy: "A clerk who reads every change in the ledger and tears up the outdated photocopies." } },
+    { id: "ctrl", icon: "🛰️", name: "Control plane", sub: "quorum + ring", type: "special", about: {
+        what: "Failure detectors that gossip. A <b>quorum</b> votes a node dead, promotes its replica, and publishes a new ring version.",
+        why: "One detector can be fooled by a network blip. A majority vote prevents two primaries for one shard (split brain).",
+        fails: "Runs on etcd with 3–5 members; losing one is fine. With no quorum, nothing gets promoted, which is the safe choice.",
+        analogy: "Referees who must agree before sending a player off." } },
+    { id: "evict", icon: "🧹", name: "Expiry + eviction", sub: "inside each node", type: "workers", about: {
+        what: "Deletes expired keys (lazy on read + background sampling) and evicts cold keys when memory is full (approximate LRU).",
+        why: "Without it memory fills and writes fail. A global LRU list costs memory on every read, so sample instead.",
+        fails: "Sweep falls behind → expired keys linger, memory rises, eviction kicks in sooner. Annoying, never wrong.",
+        analogy: "Cleaning out the fridge: throw out what's expired, and when it's full, the thing nobody touched in weeks." } },
+  ],
+  initial: {
+    [A + " › product:42"]: "empty",
+    [S + " › product:42"]: "empty",
+    [S + " › memory"]: "71% used",
+    [R + " › product:42"]: "empty",
+    [D + " › products[42].price"]: "₹999",
+    [C + " › ring"]: "v12 · 16 nodes",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Ravi opens product 42. The app checks its L1: <b>miss</b>." },
+    /*1*/ { hop: "client", text: "Client hashes <code>product:42</code>, walks ring v12 clockwise → <b>shard 7</b>. No proxy hop." },
+    /*2*/ { hop: "shard", text: "<code>GET product:42</code> → nil. Cold miss. Shard hands this caller a <b>lease</b> token." },
+    /*3*/ { hop: "db", text: "One read from Postgres: price <b>₹999</b>, version 7 (2ms)." },
+    /*4*/ { hop: "shard", text: "<code>SET product:42 ₹999 EX 300+jitter</code> with the lease. Accepted.", set: { [S + " › product:42"]: "₹999 · v7 · TTL 300s" } },
+    /*5*/ { hop: "replica", text: "Shard 7 streams the write to 7′ a few ms later. It didn't wait.", set: { [R + " › product:42"]: "₹999 · v7" } },
+    /*6*/ { hop: "app", text: "Ravi sees ₹999. L1 keeps it for 1s.", set: { [A + " › product:42"]: "₹999 · 1s" } },
+    /*7*/ { hop: "shard", text: "The next 10,000 readers: L1 or shard 7 hit in <b>0.3ms</b>. The DB never hears about them." },
+    /*8*/ { hop: "db", text: "The seller drops the price: <code>UPDATE products SET price = 899, version = 8</code>. Committed.", set: { [D + " › products[42].price"]: "₹899" } },
+    /*9*/ { hop: "inval", text: "CDC sees the change in the WAL and sends <code>DEL product:42</code>. <b>Delete, don't set.</b>" },
+    /*10*/{ hop: "shard", text: "Shard 7 deletes the key and cancels any open lease on it.", set: { [S + " › product:42"]: "empty" } },
+    /*11*/{ hop: "replica", text: "The DEL replicates to 7′.", set: { [R + " › product:42"]: "empty" } },
+    /*12*/{ hop: "app", text: "L1 expires within 1s. The next read misses, refills from the DB: <b>₹899</b>.", set: { [A + " › product:42"]: "₹899 · 1s", [S + " › product:42"]: "₹899 · v8 · TTL 300s", [R + " › product:42"]: "₹899 · v8" } },
+    /*13*/{ hop: "evict", text: "Background: the sweep drops expired keys; at the memory limit, approximate LRU evicts cold keys. product:42 is hot, so it stays.", set: { [S + " › memory"]: "≤ 90% (evicting cold keys)" } },
+  ],
+  failures: [
+    { id: "l1stale", hop: "app", title: "L1 still shows the old price", at: 12, resume: 12, steps: [
+      { hop: "app", kind: "bad", text: "Ravi refreshes 200ms after the change. His pod's L1 still has <b>₹999</b>." },
+      { hop: "app", kind: "info", text: "Expected: L1 trades up to 1s of staleness for absorbing hot keys. Checkout re-reads the DB price anyway." },
+      { hop: "app", kind: "fix", text: "800ms later the L1 entry expires. (Need faster? Broadcast invalidations to pods over pub/sub.)", set: { [A + " › product:42"]: "empty" } },
+    ]},
+    { id: "movednode", hop: "client", title: "Stale ring after a node is added", at: 1, steps: [
+      { hop: "client", kind: "bad", text: "Node 17 just joined (ring v13). This client still has v12 and sends to shard 7, which no longer owns <code>product:42</code>.", set: { [C + " › ring"]: "v13 · 17 nodes" } },
+      { hop: "shard", kind: "retry", text: "Shard 7 replies <code>MOVED node-17</code>. It doesn't serve a key it doesn't own." },
+      { hop: "client", kind: "fix", text: "Client refreshes the ring to v13 and retries on node 17. A cold miss there, filled from the DB." },
+      { hop: "ctrl", kind: "info", text: "Only ~1/17 of keys moved. With <code>hash mod N</code> it would be ~94%, and the DB would melt." },
+    ]},
+    { id: "losttail", hop: "replica", title: "Primary dies before replicating", at: 5, resume: 6, steps: [
+      { hop: "shard", kind: "bad", text: "Shard 7 crashes 2ms after the SET. The copy never reached 7′.", set: { "down:shard": true } },
+      { hop: "ctrl", kind: "retry", text: "Quorum agrees shard 7 is dead (~5s) and promotes 7′. Ring v13 published.", set: { [C + " › ring"]: "v13 · 7′ promoted", [S + " › product:42"]: "empty (lost tail)" } },
+      { hop: "replica", kind: "info", text: "We lost the <b>un-replicated tail</b>. For a cache that's a cold miss, not corruption." },
+      { hop: "replica", kind: "fix", text: "Ravi's request already had ₹999 from the DB, so it still returns. The next reader misses once and refills the new primary.", set: { "down:shard": false, [S + " › product:42"]: "₹999 · v7 · TTL 300s (on 7′)", [R + " › product:42"]: "₹999 · v7 (new replica)" } },
+    ]},
+    { id: "shardDown", hop: "shard", title: "Shard node dies", at: 7, resume: 8, steps: [
+      { hop: "shard", kind: "bad", text: "Shard 7's machine dies. Reads for its keys time out.", set: { "down:shard": true } },
+      { hop: "client", kind: "retry", text: "Client retries once with a tight timeout (5ms), then falls back to the DB for this one read." },
+      { hop: "ctrl", kind: "fix", text: "Quorum votes it dead, promotes 7′, publishes ring v13. 7′ already has product:42.", set: { [C + " › ring"]: "v13 · 7′ promoted" } },
+      { hop: "shard", kind: "fix", text: "A fresh node joins as the new replica and does a full sync from 7′. Hits are back.", set: { "down:shard": false } },
+    ]},
+    { id: "hotkey", hop: "shard", title: "Hot key: 500K reads/s", at: 7, resume: 8, steps: [
+      { hop: "shard", kind: "bad", text: "Flash sale. product:42 gets <b>500K reads/s</b>. Shard 7 caps at 100K; the other 15 idle.", set: { "down:shard": true } },
+      { hop: "app", kind: "info", text: "The L1 (1s) absorbs most of it already: 200 pods × 1 read/s." },
+      { hop: "shard", kind: "fix", text: "The hot-key detector flags it. Client copies it to 5 nodes as <code>product:42#1…#5</code> and reads a random one.", set: { "down:shard": false } },
+      { hop: "ctrl", kind: "info", text: "Still too hot? Serve it from the edge/CDN. Same ladder as the rate limiter." },
+    ]},
+    { id: "stampede", hop: "db", title: "Stampede on expiry", at: 3, resume: 4, steps: [
+      { hop: "db", kind: "bad", text: "product:42 is hot and its TTL just ran out. <b>1,000 requests</b> miss in the same millisecond and head for Postgres." },
+      { hop: "shard", kind: "retry", text: "Only the lease holder may refill. The other 999 wait 5ms and retry the cache." },
+      { hop: "db", kind: "fix", text: "One DB read instead of 1,000. Jittered TTLs stop keys expiring together." },
+    ]},
+    { id: "dbdown", hop: "db", title: "DB down during a miss", at: 3, resume: 4, steps: [
+      { hop: "db", kind: "bad", text: "Postgres is failing over. The miss can't be filled.", set: { "down:db": true } },
+      { hop: "shard", kind: "info", text: "Every <b>hit</b> keeps working. Most traffic never notices." },
+      { hop: "client", kind: "retry", text: "Circuit breaker: misses fail fast instead of piling up. The app retries with backoff and jitter." },
+      { hop: "db", kind: "fix", text: "New primary up (~20s). The read returns ₹999.", set: { "down:db": false } },
+    ]},
+    { id: "invaldown", hop: "inval", title: "Invalidation lost", at: 9, resume: 11, steps: [
+      { hop: "inval", kind: "bad", text: "The CDC worker crashed. No DEL was sent, so shard 7 still serves <b>₹999</b>.", set: { "down:inval": true } },
+      { hop: "shard", kind: "info", text: "Staleness is capped: the TTL is at most 300s. Never stale forever." },
+      { hop: "inval", kind: "retry", text: "Worker restarts and resumes from its <b>saved WAL offset</b>. At-least-once: it replays the change.", set: { "down:inval": false } },
+      { hop: "shard", kind: "fix", text: "<code>DEL product:42</code> lands. Deleting twice is harmless.", set: { [S + " › product:42"]: "empty" } },
+    ]},
+    { id: "falsealarm", hop: "ctrl", title: "One detector cries wolf", at: 7, resume: 7, steps: [
+      { hop: "ctrl", kind: "bad", text: "A network blip: one detector can't reach shard 7 and votes it dead." },
+      { hop: "ctrl", kind: "retry", text: "It asks for a vote. 4 of 5 detectors still see shard 7 alive." },
+      { hop: "ctrl", kind: "fix", text: "No quorum, no promotion. <b>No split brain</b>: there's never two primaries for shard 7." },
+    ]},
+    { id: "oom", hop: "evict", title: "Memory full", at: 13, steps: [
+      { hop: "evict", kind: "bad", text: "A bad deploy caches a 5MB value per user. Shard 7 hits maxmemory.", set: { [S + " › memory"]: "100%" } },
+      { hop: "evict", kind: "info", text: "With <code>noeviction</code>, every SET now errors. Wrong policy for a cache." },
+      { hop: "evict", kind: "fix", text: "<code>allkeys-lru</code>: sample 5 keys, evict the coldest, repeat. Plus a 1MB value cap rejects the bad writes.", set: { [S + " › memory"]: "≤ 90% (evicting cold keys)" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "product:42 just expired. A <b>reader</b> misses and goes to the DB. At the same moment the <b>seller</b> changes the price from ₹999 to ₹899.",
+  lanes: { a: "📖 Reader: refill on miss", b: "✏️ Seller: update price" },
+  row: "product:42", initial: { cache: "empty", db: "₹999 v7", lease: null },
+  strategies: [
+    { name: "Read DB, then SET", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET</code> → miss. <code>SELECT price</code> → ₹999" },
+      { lane: "b", text: "<code>UPDATE price = 899</code>", set: { db: "₹899 v8" } },
+      { lane: "b", text: "<code>DEL product:42</code> (nothing there)" },
+      { lane: "a", kind: "bad", text: "<code>SET product:42 ₹999</code>", set: { cache: "₹999 😱" } },
+    ], verdict: "💥 Cache says ₹999 while the DB says ₹899, for the <b>full TTL</b>. The classic cache-aside race." },
+    { name: "Delete twice (delayed)", tag: "good", steps: [
+      { lane: "a", text: "Miss → reads ₹999" },
+      { lane: "b", text: "<code>UPDATE price = 899</code> + <code>DEL</code>", set: { db: "₹899 v8" } },
+      { lane: "a", kind: "bad", text: "<code>SET ₹999</code>", set: { cache: "₹999" } },
+      { lane: "b", kind: "ok", text: "500ms later: <code>DEL</code> again", set: { cache: "empty" } },
+    ], verdict: "✅ Stale for ~500ms instead of 300s. Simple and common. Still a window." },
+    { name: "Lease on miss", tag: "great", steps: [
+      { lane: "a", text: "<code>GET</code> → miss + <b>lease L1</b>", set: { lease: "L1 (reader)" } },
+      { lane: "a", text: "Reads DB → ₹999" },
+      { lane: "b", text: "<code>UPDATE price = 899</code>", set: { db: "₹899 v8" } },
+      { lane: "b", kind: "ok", text: "<code>DEL</code> also <b>cancels lease L1</b>", set: { lease: null } },
+      { lane: "a", kind: "ok", text: "<code>SET ₹999 lease=L1</code> → <b>rejected</b>. Next reader fetches ₹899." },
+    ], verdict: "🏆 A SET from before the delete can't land (Facebook memcache leases). The same lease also stops stampedes. TTL stays as the last net." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "product:42 gets 50K reads/s and its TTL just ran out. Request 1 and requests 2…1000 miss at the same instant.",
+  lanes: { a: "🙋 Request 1", b: "👥 Requests 2…1000" },
+  row: "product:42", initial: { cache: "expired", "DB reads": "0", lock: null },
+  strategies: [
+    { name: "Everyone refills", tag: "bad", steps: [
+      { lane: "a", text: "Miss → <code>SELECT</code>", set: { "DB reads": "1" } },
+      { lane: "b", kind: "bad", text: "999 misses → 999 <code>SELECT</code>s", set: { "DB reads": "1,000 😱" } },
+      { lane: "a", text: "<code>SET</code>", set: { cache: "₹899" } },
+      { lane: "b", kind: "bad", text: "999 more <code>SET</code>s of the same value" },
+    ], verdict: "💥 <b>Thundering herd.</b> The DB gets 1,000 identical queries for one key. Do this on a few hot keys and the DB falls over." },
+    { name: "Lock key (SET NX)", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET lock:product:42 NX EX 5</code> → OK", set: { lock: "request 1" } },
+      { lane: "b", kind: "retry", text: "<code>SET NX</code> fails → sleep 10ms, retry GET" },
+      { lane: "a", kind: "ok", text: "<code>SELECT</code> → <code>SET product:42</code> → release lock", set: { "DB reads": "1", cache: "₹899", lock: null } },
+      { lane: "b", kind: "ok", text: "Retry GET → hit" },
+    ], verdict: "✅ One DB read. Cost: everyone else waits, and if request 1 dies the lock's 5s TTL blocks refills." },
+    { name: "Stale-while-revalidate + singleflight", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Soft TTL passed, hard TTL not. Serve <b>stale ₹899</b>, start one refresh", set: { lock: "request 1 refreshing" } },
+      { lane: "b", kind: "ok", text: "Also served stale ₹899 instantly. No refresh: one is already in flight" },
+      { lane: "a", kind: "ok", text: "<code>SELECT</code> → <code>SET</code> new value, soft TTL reset", set: { "DB reads": "1", cache: "₹899 (fresh)", lock: null } },
+    ], verdict: "🏆 Nobody waits, the DB sees one read. Add <b>jittered TTLs</b> so hot keys don't expire together." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "💍 Partitioning", bad: "<code>hash(key) mod N</code>. Add one node and almost every key moves: a <b>cache-wide wipe</b>.", good: "Consistent hash ring. Only ~1/N keys move, but a few nodes can own big arcs.", great: "<b>Ring + 100–200 virtual nodes</b> per server. Even load, and a dead node's keys spread over everyone." },
+  { name: "🔥 Hot key", bad: "Add more shards. The key still hashes to <b>one</b> node.", good: "Client-side L1 with a 1s TTL. Soaks up most reads.", great: "L1 + <b>copy the key to K nodes</b> (<code>key#1…#K</code>), read a random copy. Still hot? Edge." },
+  { name: "🪞 Replication", bad: "Sync replication. Every write waits a round trip; p99 dies.", good: "Async replica, full re-sync after any blink. Slow and heavy.", great: "Async + <b>PSYNC</b> (replid + offset): catch up only the missing tail. Quorum decides promotion." },
+  { name: "⏰ Expiry + eviction", bad: "Only check TTL on read. Unread expired keys fill memory.", good: "Scan all keys for expired ones. O(n) pauses.", great: "<b>Lazy check + random sampling sweep</b>; at the limit, approximate LRU (sample 5). What Redis does." },
+  { name: "🔁 Invalidation", bad: "App code updates the cache after writing the DB. Forgotten paths and out-of-order SETs.", good: "App deletes the key after the DB write. Misses the reader-refill race.", great: "<b>CDC from the WAL sends DEL</b>, leases block stale refills, TTL caps the rest." },
+  { name: "🧭 Consistency", bad: "Promise linearizable reads from a cache. Now it's a database.", good: "Eventual, bounded by TTL. Honest, but users may not see their own edit.", great: "Eventual + <b>read-your-writes</b> for the writer: bypass or version-check for one read after their write." },
+]);
+</script>
+</body>
+</html>

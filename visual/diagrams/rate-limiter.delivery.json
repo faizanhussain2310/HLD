@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "45176e36-0809-4f60-bf49-da6e208472d7",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-rate-limiter-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/rate-limiter.html",
+  "specification": {
+    "sha256": "689b5056101139e4eaf584ba4d4aaeaad76674855cf0eec282788228b6d1eec0",
+    "bytes": 5868
+  },
+  "artifact": {
+    "sha256": "0bf46b2f13c60f5aaafa2b1c1a077b890905585c42ea725b89bbe76d005aa1dd",
+    "bytes": 828247
+  }
+}

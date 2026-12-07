@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "be458abd-2da7-470a-b73c-e07ad3db42e7",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-twitter-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/twitter.html",
+  "specification": {
+    "sha256": "ede55d43e98adcd3d144b053e2090dc5dc1d38a22a4b875963acd1a1b79652a2",
+    "bytes": 6335
+  },
+  "artifact": {
+    "sha256": "cd664fc504ed51eabf40a7724a888b88dd3b2a33d2f606c0fd1cb59b699ea8bf",
+    "bytes": 832001
+  }
+}

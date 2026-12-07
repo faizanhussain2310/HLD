@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "90c52a9c-622d-46c3-92f4-eb4ad130b41c",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-distributed-cache-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/distributed-cache.html",
+  "specification": {
+    "sha256": "5b7c180178cf20f8be0dcf23aa1069f465fbb11703587dfb01c2efba800ac17e",
+    "bytes": 5309
+  },
+  "artifact": {
+    "sha256": "b7482675b3ae293af6526dad89dc625dd84876a913a21445141648b7fbb175f8",
+    "bytes": 825646
+  }
+}

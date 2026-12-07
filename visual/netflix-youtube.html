@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Netflix / YouTube · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🎬 Netflix / YouTube</div>
+  <a class="notes" href="netflix-youtube-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Priya uploads. Arjun presses play.<br>Neither waits for the other.</h1>
+  <p>The system is <b>three pipelines</b>: content in (slow, async), playback (sacred, CDN only) and recommendations. They never block each other.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>encode once, cache at the edge, adapt on device</b></span><span class="pill">🧭 pairs with: hotstar · dropbox-drive</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">First question: <i>"Netflix (licensed catalog) or YouTube (anyone uploads)?"</i> Same skeleton. We do YouTube, since it adds the upload pipeline.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="⬆️">Upload → transcode → publish</li><li data-i="▶️">Playback with adaptive quality</li><li data-i="🏠">Personal homepage (recommendations)</li><li data-i="📍">Continue watching on any device</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="▶️"><b>Playback is sacred</b>: it must not fail</li><li data-i="⚡">Startup &lt; 3s, browse p99 &lt; 500ms</li><li data-i="🔄">Few rebuffers: every one costs watch time</li><li data-i="🐢">Publishing can take minutes. Fine.</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="📡">Live streaming (that's the Hotstar design)</li><li data-i="💰">Ads auction and payouts</li><li data-i="💬">Comments, likes</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Licensed catalog or user uploads?</div><div class="b">User uploads (YouTube). It includes everything Netflix has, plus the hard write path.</div></div></div>
+    <div class="flip"><div><div class="f">How fast must an upload go live?</div><div class="b">Minutes. Transcode + moderation can queue for hours under a surge. Viewers never notice.</div></div></div>
+    <div class="flip"><div><div class="f">Moderate before or after publish?</div><div class="b"><b>Before.</b> ContentID fingerprints + an ML pre-screen. Humans for the grey zone.</div></div></div>
+    <div class="flip"><div><div class="f">If we lose a resume position, how bad?</div><div class="b">Harmless: drag the seek bar. Cheap store, last-write-wins. Entitlement is the opposite: money-grade.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: delivery dwarfs everything</h2>
+  <p class="sub">Drag the sliders. Encoding scales with the <b>catalog</b>. Delivery scales with <b>viewers</b>. Guess which one is red.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    ~1B hours watched a day at ~1 GB/hour is <b>an exabyte a month of egress</b>. Only a CDN (or Netflix's own boxes inside ISPs) can carry that. So the origin serves <b>manifests and cache fills</b>, never viewers.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Each data class gets the durability it deserves. <b>Video</b> = immutable files. <b>Catalog</b> = small, relational. <b>Positions</b> = huge, throwaway. That's why there are six "tables" across four stores.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/netflix-youtube.html" title="netflix-youtube architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/netflix-youtube.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one video from upload to resume, then break it</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what's in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two writers, one key</h2>
+  <p class="sub">Step through tick by tick and watch the value in the middle.</p>
+  <span class="k">Race 1: phone and TV both saving Arjun's position</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: a transcode job delivered twice</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🧵</span><b>Three pipelines</b>: content in, playback, recommendations. Separate failure domains.</div>
+    <div><span>⬆️</span><b>Resumable upload</b>, raw bytes saved before any processing.</div>
+    <div><span>⚙️</span><b>Transcode DAG</b>: chunked, parallel, idempotent outputs. Publish only after moderation passes.</div>
+    <div><span>☁️</span><b>Encode once, cache at the edge, adapt on device.</b> Origin never serves viewers.</div>
+    <div><span>🎨</span><b>Per-title encoding</b>: each title gets its own ladder. 20–50% fewer bits.</div>
+    <div><span>📍</span><b>Durability per data class</b>: positions are cheap LWW; entitlement is money-grade.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Three pipelines that never block each other. Uploads are resumable and land raw in S3, then a chunked transcode DAG and moderation run async. Playback is sacred: a manifest API checks rights once and hands out signed CDN URLs; the player adapts quality itself. Recommendations are two-stage, with a popular fallback. I size durability per data class: positions are last-write-wins, entitlement is money-grade."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e18 ? (b / 1e18).toFixed(1) + " EB" : b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "hours", label: "Hours watched / day", min: 100e6, max: 2e9, step: 100e6, value: 1e9, fmt },
+    { id: "gb", label: "GB per hour watched", min: .3, max: 3, step: .1, value: 1, fmt: x => x + " GB" },
+    { id: "peak", label: "Peak vs average (evening)", min: 1, max: 5, step: .5, value: 2, fmt: x => x + "×" },
+    { id: "hit", label: "CDN cache hit ratio", min: 80, max: 99.9, step: .1, value: 95, fmt: x => x + "%" },
+    { id: "up", label: "Hours uploaded / minute", min: 100, max: 1000, step: 50, value: 500 },
+    { id: "rungs", label: "Renditions per video", min: 3, max: 10, step: 1, value: 6 },
+  ],
+  compute: v => {
+    const day = v.hours * v.gb * 1e9, peakTbps = day * 8 / 86400 / 1e12 * v.peak, origin = peakTbps * (1 - v.hit / 100), upHrs = v.up * 1440, newStore = upHrs * v.rungs * 0.5e9;
+    return [
+      { v: bytes(day), l: "egress / day", h: "all from the CDN" },
+      { v: peakTbps.toFixed(0) + " Tbps", l: "peak egress", h: "no data centre serves this alone", pct: peakTbps / 3, hot: peakTbps > 50 },
+      { v: origin.toFixed(1) + " Tbps", l: "cache misses to origin", h: origin > 5 ? "🔥 origin melts → pre-fill edges / shield" : "ok with a shield", pct: origin * 10, hot: origin > 5 },
+      { v: fmt(upHrs) + " hrs", l: "new video / day", h: "async: hours of queue are fine" },
+      { v: fmt(upHrs * v.rungs) + " hrs", l: "transcode output / day", h: "big, but scales with catalog not viewers" },
+      { v: bytes(newStore), l: "new storage / day", h: "cheap object storage, boring" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Object store (S3 / GCS)", verdict: "yes", tag: "VIDEO", why: "Raw uploads, segments, thumbnails. Immutable, sequential, PB-scale, cheap. The perfect object-store workload." },
+    { name: "PostgreSQL / MySQL (Vitess)", verdict: "yes", tag: "CATALOG", why: "Video metadata, status, renditions, channels. Small rows, needs constraints and simple transactions. YouTube shards MySQL with Vitess." },
+    { name: "Cassandra", verdict: "yes", tag: "POSITIONS", why: "Watch positions and history: billions of tiny writes, key lookups, last-write-wins is fine. Built for exactly this." },
+    { name: "Elasticsearch", verdict: "side", tag: "SEARCH", why: "Inverted index over titles and tags, popularity-boosted. A copy of the catalog, rebuilt from events." },
+    { name: "Redis", verdict: "side", tag: "CACHE", why: "Precomputed homepage rows and hot metadata. Losing it means recompute, not data loss." },
+    { name: "Video bytes in the DB", verdict: "no", tag: "NO", why: "BLOBs bloat backups and replication and can't be served by a CDN. Store a path, not the bytes." },
+  ],
+  tables: [
+    { name: "videos", store: "PG", short: "the catalog", purpose: "One row per video. <b>status</b> drives everything: a video is only visible when PUBLISHED.",
+      cols: [["video_id", "CHAR(11)", "like YouTube's ids", "PK"], ["channel_id", "BIGINT", "", "FK"], ["title", "TEXT", ""], ["status", "ENUM", "UPLOADING → PROCESSING → PUBLISHED | BLOCKED"], ["duration_s", "INT", "", "CHECK"], ["regions", "TEXT[]", "where it may play"]],
+      rows: [["video_id", "title", "status"], ["v42", "Goa vlog", "PUBLISHED"], ["v43", "Cover song", "BLOCKED"]],
+      note: "Shard by <code>video_id</code>. Index <code>(channel_id, created_at)</code> for a channel page." },
+    { name: "uploads", store: "PG", short: "resumable upload", purpose: "Tracks which chunks of an upload have arrived, so a dropped upload resumes instead of restarting.",
+      cols: [["upload_id", "UUID", "", "PK"], ["video_id", "CHAR(11)", "", "FK"], ["chunks_total", "INT", "8 MB each"], ["chunks_done", "BITMAP", "one bit per chunk"], ["expires_at", "TIMESTAMPTZ", "abandon after 7 days"]],
+      note: "Client asks <code>GET /uploads/{id}</code> → gets the bitmap → sends only missing chunks." },
+    { name: "renditions", store: "PG", short: "the ladder", purpose: "One row per quality rung per video. The manifest is built from these.",
+      cols: [["video_id", "CHAR(11)", "", "PK"], ["rung", "TEXT", "1080p_av1, 720p_h264, …", "PK"], ["bitrate_kbps", "INT", "per-title: a cartoon's 1080p is cheaper"], ["path", "TEXT", "hls/v42/1080p_av1/"]],
+      rows: [["video_id", "rung", "kbps"], ["v42", "1080p_av1", "3200"], ["v42", "480p_h264", "900"]],
+      note: "PK <code>(video_id, rung)</code> makes a re-run of the same transcode an upsert, not a duplicate." },
+    { name: "watch_position", store: "Cassandra", short: "continue watching", purpose: "Where each user stopped in each video. Written every ~10s by the player.",
+      cols: [["user_id", "BIGINT", "partition key", "PK"], ["video_id", "CHAR(11)", "clustering key", "PK"], ["position_s", "INT", ""], ["event_ts", "TIMESTAMP", "client time of the heartbeat"]],
+      rows: [["user", "video", "pos", "event_ts"], ["arjun", "v42", "250", "21:04:10"]],
+      note: "Partition by user: the 'continue watching' row is one read. Write with <code>USING TIMESTAMP event_ts</code> so a late, older write loses (see Race 1)." },
+    { name: "home:{user}", store: "Redis", short: "homepage rows", purpose: "~40 precomputed rows (Continue watching, Because you watched…), each a list of video ids.",
+      cols: [["key", "home:arjun", ""], ["value", "[{row, [video_ids]}]", ""], ["TTL", "10 min", "rebuilt by the rec service"]],
+      note: "If missing, serve the global 'Trending' rows. A stale homepage is fine; an empty one is not." },
+    { name: "hls/{video}/{rung}/seg_N", store: "S3", short: "the video", purpose: "Not a table: the object layout. Raw upload in <code>raw/</code>, outputs in <code>hls/</code>, plus a sprite sheet for scrub previews.",
+      cols: [["raw", "raw/v42/source.mp4", "kept for re-encodes"], ["segments", "hls/v42/720p/seg_0042.m4s", "immutable"], ["manifest", "hls/v42/master.m3u8", "lists every rung"], ["sprites", "hls/v42/sprite_0.jpg", "a frame every 10s in a grid"]],
+      note: "Deterministic paths: re-running a job overwrites the same file with the same bytes. That makes retries safe." },
+  ],
+});
+
+/* ───── journey ───── */
+const PR = "🎬 Priya", S3 = "🗄️ S3", CA = "📚 Catalog", RC = "🧠 Recs", AR = "📱 Arjun", CD = "☁️ CDN edge", PS = "📍 Positions";
+SD.journey(document.getElementById("journey"), {
+  key: "netflix-youtube",
+  hops: [
+    { id: "up", icon: "⬆️", name: "Upload Svc", sub: "resumable", type: "service", about: {
+        what: "Takes Priya's video in <b>8 MB chunks</b> and remembers which arrived. A dropped connection resumes from the last chunk.",
+        why: "A 2 GB upload on mobile data will drop. Restarting from zero would make big uploads impossible.",
+        fails: "Stateless; chunk progress lives in the uploads table. The client asks \"what do you have?\" and sends only the rest.",
+        analogy: "Moving house in boxes with a numbered checklist. If the van breaks, you don't re-pack the boxes already delivered." } },
+    { id: "s3", icon: "🗄️", name: "Object store", sub: "raw + segments", type: "db", about: {
+        what: "S3 holds the <b>raw upload</b>, every encoded segment, manifests and thumbnails. Files never change once written.",
+        why: "Cheap, durable, huge. Saving raw bytes first means any later step can fail and be redone from the original.",
+        fails: "Replicated across zones. A failed write is retried to the <b>same path</b>; same file, same name, harmless.",
+        analogy: "A warehouse. The original stays on the shelf so you can always make new copies." } },
+    { id: "tx", icon: "⚙️", name: "Transcode DAG", sub: "chunked, parallel", type: "workers", about: {
+        what: "Splits the video into ~10s pieces and encodes each in parallel into every rung (1080p…144p, H.264/AV1). Also makes the scrub-preview sprite sheet.",
+        why: "One machine would take hours per video. 500 hours arrive every minute. Parallel chunks make it minutes.",
+        fails: "A worker dies → its job times out on the queue and is redelivered. Outputs go to fixed paths, so a re-run just overwrites.",
+        analogy: "A kitchen where 50 cooks each make one dish of the banquet at once." } },
+    { id: "mod", icon: "🕵️", name: "Moderation", sub: "ContentID + ML", type: "workers", about: {
+        what: "Matches audio/video fingerprints against copyrighted works (ContentID) and runs an ML pre-screen. Grey cases go to humans.",
+        why: "Publishing first and removing later means the harm already happened. Checking first costs only minutes.",
+        fails: "Queue backs up → publish is delayed, never skipped. Viewers of existing videos notice nothing.",
+        analogy: "Customs at the airport. Your bag waits a bit; it doesn't skip the scanner." } },
+    { id: "cat", icon: "📚", name: "Catalog DB", sub: "+ search index", type: "db", about: {
+        what: "MySQL/Postgres rows for each video: title, status, regions, renditions. Changes flow to the search index.",
+        why: "Small data that needs correctness: a BLOCKED video must never show as PUBLISHED.",
+        fails: "Replica promoted in ~20s. Status updates are idempotent (<code>SET status = PUBLISHED</code>), so the worker just retries.",
+        analogy: "The library card catalog. The books live elsewhere." } },
+    { id: "rec", icon: "🧠", name: "Recommendations", sub: "candidates → rank", type: "service", about: {
+        what: "Builds Arjun's homepage: cheap generators pick thousands of candidates per row, a heavier model ranks the top few hundred.",
+        why: "~80% of Netflix watch time comes from recommendations. You can't run the heavy model on millions of videos, so stage it.",
+        fails: "Down → serve cached rows or global Trending. The homepage gets less personal, never empty.",
+        analogy: "A shop assistant who first grabs 50 shirts in your size, then picks the 5 you'd like." } },
+    { id: "play", icon: "🎫", name: "Playback API", sub: "rights · manifest", type: "service", about: {
+        what: "When Arjun taps play, it checks <b>region and rights once</b>, decides ads, and returns a manifest with signed CDN URLs.",
+        why: "After this one call, the player talks <b>only to the CDN</b>. This is the last time our servers see this viewer for a while.",
+        fails: "Stateless pods; retries are safe. Overload at a big release → backoff with jitter, shed non-play endpoints first.",
+        analogy: "The cinema box office. One ticket, then you're with the usher." } },
+    { id: "cdn", icon: "☁️", name: "CDN / Open Connect", sub: "serves the bytes", type: "special", about: {
+        what: "Edge servers near viewers serve segments. Netflix puts its own boxes <b>inside ISPs</b>; YouTube uses Google's edge.",
+        why: "Petabytes a day. Bytes from \"down the hall\" are fast and cheap. Popular titles are pre-filled before release.",
+        fails: "An edge dies → DNS steering and the backup URL in the manifest send the player to the next edge.",
+        analogy: "A corner shop stocked from the warehouse overnight. You never drive to the warehouse." } },
+    { id: "app", icon: "📱", name: "Arjun's player", sub: "ABR on device", type: "client", about: {
+        what: "Downloads segments one by one and <b>picks the quality itself</b> from how fast the last one came. Sends a position heartbeat every 10s.",
+        why: "Every rebuffer costs watch time. The device knows its own network best, so it adapts every few seconds.",
+        fails: "Network collapses → drop rungs fast, down to audio only if needed. Climb back slowly.",
+        analogy: "Cruise control that eases off on hills." } },
+    { id: "pos", icon: "📍", name: "Position store", sub: "Cassandra", type: "cache", about: {
+        what: "Saves where Arjun stopped, per video. Any device reads it to <b>continue watching</b>.",
+        why: "Billions of tiny writes. Losing one only means Arjun drags the seek bar. So cheap, fast, last-write-wins storage is the <b>right</b> choice.",
+        fails: "A node is down → the write is skipped; the next heartbeat 10s later fixes it. Worst case he resumes a little early.",
+        analogy: "A bookmark. If it falls out, you flip a few pages." } },
+  ],
+  initial: {
+    [PR + " › upload"]: "Goa vlog · 2 GB",
+    [S3 + " › raw/v42"]: "empty",
+    [S3 + " › hls/v42"]: "empty",
+    [CA + " › videos[v42]"]: "none",
+    [RC + " › home:arjun"]: "yesterday's rows",
+    [AR + " › screen"]: "home",
+    [CD + " › v42 segments"]: "empty",
+    [PS + " › arjun:v42"]: "none",
+  },
+  happy: [
+    /*0*/ { hop: "up", text: "Priya uploads her <b>Goa vlog</b>. Upload Svc makes <code>upload_id</code>; the app sends 256 chunks of 8 MB.", set: { [PR + " › upload"]: "uploading 0/256", [CA + " › videos[v42]"]: "UPLOADING" } },
+    /*1*/ { hop: "s3", text: "All chunks arrive and are stitched into <code>raw/v42</code>. <b>Raw bytes are safe before any processing.</b>", set: { [PR + " › upload"]: "done ✓", [S3 + " › raw/v42"]: "2 GB ✓" } },
+    /*2*/ { hop: "cat", text: "Catalog row flips to <b>PROCESSING</b>. Not visible to anyone yet.", set: { [CA + " › videos[v42]"]: "PROCESSING" } },
+    /*3*/ { hop: "tx", text: "The DAG cuts the video into 10s pieces and encodes them <b>in parallel</b> into 6 rungs. Per-title: a calm vlog gets a cheaper ladder." },
+    /*4*/ { hop: "s3", text: "Segments, manifest and a scrub-preview sprite sheet land in <code>hls/v42/</code>.", set: { [S3 + " › hls/v42"]: "6 rungs + sprites ✓" } },
+    /*5*/ { hop: "mod", text: "ContentID: no copyrighted match. ML pre-screen: clean." },
+    /*6*/ { hop: "cat", text: "Only now: status <b>PUBLISHED</b>. The search index picks it up.", set: { [CA + " › videos[v42]"]: "PUBLISHED" } },
+    /*7*/ { hop: "rec", text: "Arjun watched two Goa videos last week. Candidates → ranker → v42 lands in <b>\"Because you watched Goa\"</b>.", set: { [RC + " › home:arjun"]: "fresh rows · v42 in row 3" } },
+    /*8*/ { hop: "app", text: "Arjun opens the app in Pune and taps the Goa vlog.", set: { [AR + " › screen"]: "⏳ loading" } },
+    /*9*/ { hop: "play", text: "Playback API: published, allowed in IN, no ad. Returns the manifest with <b>signed CDN URLs</b>." },
+    /*10*/{ hop: "cdn", text: "Pune edge misses (new video), fills from S3 <b>once</b>. Every viewer after Arjun is a cache hit.", set: { [CD + " › v42 segments"]: "cached ✓" } },
+    /*11*/{ hop: "app", text: "Starts at 480p, measures speed, climbs to <b>1080p</b>. Started in ~1.5s.", set: { [AR + " › screen"]: "▶ 1080p" } },
+    /*12*/{ hop: "pos", text: "Every 10s the player saves the position. Arjun stops at 4:10.", set: { [PS + " › arjun:v42"]: "4:10" } },
+    /*13*/{ hop: "app", text: "Later Arjun opens the TV app: <b>\"Continue watching\"</b> resumes at 4:10.", set: { [AR + " › screen"]: "▶ TV · resumed 4:10" } },
+  ],
+  failures: [
+    { id: "updrop", hop: "up", title: "Upload drops halfway", at: 1, resume: 1, steps: [
+      { hop: "up", kind: "bad", text: "Priya's Wi-Fi dies at chunk 140 of 256.", set: { [PR + " › upload"]: "140/256 · stalled" } },
+      { hop: "up", kind: "retry", text: "Back online, the app asks <code>GET /uploads/{id}</code> → bitmap says 1–140 are saved." },
+      { hop: "up", kind: "fix", text: "It sends only chunks 141–256. <b>No restart.</b>", set: { [PR + " › upload"]: "uploading from 141" } },
+    ]},
+    { id: "txcrash", hop: "tx", title: "Transcode worker dies", at: 3, resume: 4, steps: [
+      { hop: "tx", kind: "bad", text: "The worker encoding chunk 7 at 720p crashes.", set: { "down:tx": true } },
+      { hop: "tx", kind: "retry", text: "No ack before the timeout, so the queue <b>redelivers</b> the job to another worker." },
+      { hop: "tx", kind: "fix", text: "It writes to the same fixed path <code>hls/v42/720p/seg_0007</code>. A late write from the dead worker would just overwrite with the same bytes.", set: { "down:tx": false } },
+    ]},
+    { id: "surge", hop: "tx", title: "Upload surge backs up the DAG", at: 3, resume: 4, steps: [
+      { hop: "tx", kind: "bad", text: "A big event: uploads jump to 3× normal. The transcode queue is <b>40 minutes deep</b>." },
+      { hop: "play", kind: "info", text: "Viewers notice nothing. The write path queues; the read path never waits on it." },
+      { hop: "tx", kind: "fix", text: "Workers scale out on queue depth. Priya's video publishes 40 minutes late. That's the trade we chose." },
+    ]},
+    { id: "s3down", hop: "s3", title: "S3 write errors", at: 4, resume: 5, steps: [
+      { hop: "s3", kind: "bad", text: "S3 returns 503 for the segment writes.", set: { "down:s3": true } },
+      { hop: "tx", kind: "retry", text: "Workers retry with backoff + jitter, to the <b>same paths</b>." },
+      { hop: "s3", kind: "fix", text: "Writes succeed. The manifest is written last, so it never points to a missing file.", set: { "down:s3": false, [S3 + " › hls/v42"]: "6 rungs + sprites ✓" } },
+    ]},
+    { id: "copyright", hop: "mod", title: "Copyright match", at: 5, steps: [
+      { hop: "mod", kind: "bad", text: "ContentID matches 40s of a Bollywood song in the background music." },
+      { hop: "cat", kind: "fix", text: "Status <b>BLOCKED</b>. It was never public, so nobody saw it.", set: { [CA + " › videos[v42]"]: "BLOCKED (copyright)" } },
+      { hop: "up", kind: "info", text: "Priya is told why and can mute the song or appeal. The raw file is still in S3 for a re-run.", set: { [PR + " › upload"]: "blocked · can appeal" } },
+    ]},
+    { id: "catfail", hop: "cat", title: "Catalog DB fails over", at: 6, resume: 7, steps: [
+      { hop: "cat", kind: "bad", text: "The primary dies during the PUBLISHED update. The write rolls back.", set: { "down:cat": true } },
+      { hop: "mod", kind: "retry", text: "The pipeline retries <code>SET status = PUBLISHED WHERE id = v42</code>. Doing it twice is harmless." },
+      { hop: "cat", kind: "fix", text: "New primary in ~20s. Update succeeds.", set: { "down:cat": false, [CA + " › videos[v42]"]: "PUBLISHED" } },
+    ]},
+    { id: "recdown", hop: "rec", title: "Recommendations down", at: 7, resume: 8, steps: [
+      { hop: "rec", kind: "bad", text: "The ranking service times out.", set: { "down:rec": true } },
+      { hop: "rec", kind: "fix", text: "Serve <b>cached rows + global Trending</b>. Less personal, never empty.", set: { [RC + " › home:arjun"]: "fallback: cached + Trending" } },
+      { hop: "app", kind: "info", text: "Arjun finds the vlog through search instead. Recs recover later ↓", set: { "down:rec": false } },
+    ]},
+    { id: "rush", hop: "play", title: "Midnight release rush", at: 9, resume: 10, steps: [
+      { hop: "play", kind: "bad", text: "A new season drops. Millions tap play at once. Playback API returns <b>503</b>.", set: { "down:play": true } },
+      { hop: "app", kind: "retry", text: "The player retries with backoff <b>and jitter</b>, so phones don't retry in one wave." },
+      { hop: "play", kind: "fix", text: "It was scheduled, so pods were pre-warmed and edges pre-filled. Non-play endpoints are shed. Arjun's retry gets a manifest.", set: { "down:play": false } },
+    ]},
+    { id: "region", hop: "play", title: "Not allowed in this region", at: 9, steps: [
+      { hop: "play", kind: "bad", text: "The video's <code>regions</code> list excludes Arjun's country." },
+      { hop: "app", kind: "fix", text: "\"Not available in your country.\" No signed URL, so the CDN won't serve a byte.", set: { [AR + " › screen"]: "✗ not available here" } },
+    ]},
+    { id: "edgedown", hop: "cdn", title: "CDN edge dies", at: 10, resume: 11, steps: [
+      { hop: "cdn", kind: "bad", text: "The Pune edge box fails mid-fill.", set: { "down:cdn": true } },
+      { hop: "app", kind: "retry", text: "The segment request fails; the player tries the <b>backup URL</b> in the manifest." },
+      { hop: "cdn", kind: "fix", text: "The Mumbai edge serves it (and DNS steers new viewers there).", set: { "down:cdn": false, [CD + " › v42 segments"]: "cached ✓ (Mumbai)" } },
+    ]},
+    { id: "netdrop", hop: "app", title: "Arjun's network collapses", at: 11, resume: 12, steps: [
+      { hop: "app", kind: "bad", text: "Arjun's Wi-Fi drops to 0.5 Mbps. The buffer drains.", set: { [AR + " › screen"]: "▶ 1080p · buffer draining" } },
+      { hop: "app", kind: "retry", text: "ABR <b>drops rungs fast</b> to 240p. Blur beats a spinner.", set: { [AR + " › screen"]: "▶ 240p" } },
+      { hop: "app", kind: "fix", text: "Speed recovers. It climbs back one rung at a time.", set: { [AR + " › screen"]: "▶ 1080p" } },
+    ]},
+    { id: "poslost", hop: "pos", title: "Position write lost", at: 12, resume: 13, steps: [
+      { hop: "pos", kind: "bad", text: "The Cassandra node for Arjun's key is down. The 4:00 heartbeat is dropped.", set: { "down:pos": true, [PS + " › arjun:v42"]: "3:50 (stale)" } },
+      { hop: "pos", kind: "info", text: "Nobody panics: this is <b>advisory data</b>. Worst case he drags the seek bar." },
+      { hop: "pos", kind: "fix", text: "Another replica takes the next heartbeat 10s later: 4:10.", set: { "down:pos": false, [PS + " › arjun:v42"]: "4:10" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Arjun watched to 10:00 on the <b>TV</b>, then picked up his <b>phone</b>, which still had a queued heartbeat from 5:00. Both writes hit <code>arjun:v42</code> at once. <b>He should resume at 10:00.</b>",
+  lanes: { a: "📺 TV: save 10:00 (sent 21:10)", b: "📱 Phone: save 5:00 (sent 21:05, late)" },
+  row: "watch_position · arjun:v42", initial: { position: "4:10", event_ts: "21:00" },
+  strategies: [
+    { name: "Blind overwrite", tag: "bad", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET position = 10:00</code>", set: { position: "10:00", event_ts: "21:10" } },
+      { lane: "b", kind: "bad", text: "<code>UPDATE … SET position = 5:00</code> (arrived last)", set: { position: "5:00 😱", event_ts: "21:05" } },
+    ], verdict: "💥 The <b>arrival</b> order won, not the real order. Arjun is sent back 5 minutes. Not a disaster, but annoying." },
+    { name: "Keep the furthest", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET position = GREATEST(position, 10:00)</code>", set: { position: "10:00", event_ts: "21:10" } },
+      { lane: "b", kind: "ok", text: "<code>GREATEST(10:00, 5:00)</code> → stays 10:00" },
+    ], verdict: "✅ Fixes this case. <b>But</b> if Arjun rewinds on purpose to rewatch a scene, the rewind is ignored." },
+    { name: "Last write by event time", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Write with <code>USING TIMESTAMP 21:10</code>", set: { position: "10:00", event_ts: "21:10" } },
+      { lane: "b", kind: "retry", text: "Write with <code>USING TIMESTAMP 21:05</code> arrives later…" },
+      { lane: "b", kind: "ok", text: "…but 21:05 &lt; 21:10, so Cassandra keeps the TV's value" },
+    ], verdict: "🏆 The <b>newest action</b> wins, whatever arrives last. Rewinds work too. Cassandra does this natively, no locks. Cheap, because the data is advisory." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Worker A encodes chunk 7 slowly. The queue thinks it died and <b>redelivers</b> the job to worker B. Now both finish chunk 7. Then the manifest must be built exactly once, when all 60 chunks are done.",
+  lanes: { a: "⚙️ Worker A (slow)", b: "⚙️ Worker B (redelivered)" },
+  row: "v42 · chunk 7 + manifest", initial: { "chunk 7 files": "0", "chunks done": "59/60", manifest: "none" },
+  strategies: [
+    { name: "Random output name + counter", tag: "bad", steps: [
+      { lane: "a", text: "Writes <code>seg_7_a91f.m4s</code>; <code>INCR done</code>", set: { "chunk 7 files": "1", "chunks done": "60/60" } },
+      { lane: "b", kind: "bad", text: "Writes <code>seg_7_c03e.m4s</code>; <code>INCR done</code>", set: { "chunk 7 files": "2 😱", "chunks done": "61/60" } },
+      { lane: "b", kind: "bad", text: "Both see \"≥ 60\" and both build the manifest", set: { manifest: "built twice, which file?" } },
+    ], verdict: "💥 Duplicate files, a counter past 100%, two manifests racing. A redelivered job is <b>normal</b>, so this breaks weekly." },
+    { name: "Lease lock per chunk", tag: "good", steps: [
+      { lane: "a", text: "Holds lease on chunk 7… but is slow; lease expires" },
+      { lane: "b", kind: "ok", text: "Takes the lease, writes, marks done", set: { "chunk 7 files": "1", "chunks done": "60/60" } },
+      { lane: "a", kind: "bad", text: "Wakes up, still thinks it holds the lease, writes anyway" },
+    ], verdict: "✅ Mostly works. <b>But</b> an expired lease plus a slow worker still gives two writers. Locks alone can't stop a zombie." },
+    { name: "Fixed path + done-set", tag: "great", steps: [
+      { lane: "b", kind: "ok", text: "Writes <code>hls/v42/720p/seg_0007</code>; <code>SADD done:v42 7</code> → 1 (new)", set: { "chunk 7 files": "1", "chunks done": "60/60" } },
+      { lane: "b", kind: "ok", text: "<code>SCARD</code> = 60 → builds the manifest", set: { manifest: "built ✓" } },
+      { lane: "a", kind: "ok", text: "Overwrites the <b>same path</b> with the same bytes; <code>SADD … 7</code> → 0 (already there) → does nothing" },
+    ], verdict: "🏆 <b>Idempotent by design</b>: same input, same path, same bytes. A set can't count chunk 7 twice. Only the worker that adds the 60th member builds the manifest." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "⬆️ Upload", bad: "One HTTP POST of 2 GB. Any drop means starting over.", good: "Upload through app servers in chunks. Works, but app servers carry PBs of bytes.", great: "<b>Resumable chunks straight to S3</b> via pre-signed URLs. Raw is saved before any processing." },
+  { name: "⚙️ Transcode", bad: "One machine encodes the whole file. Hours per video.", good: "One job per rung in parallel. Faster, but long videos still take ages.", great: "<b>Chunked DAG</b>: every 10s piece × every rung in parallel, idempotent paths, publish after moderation." },
+  { name: "🎨 Bitrate ladder", bad: "One fixed ladder for every title. Cartoons waste bits, sports look muddy.", good: "Separate ladders per genre.", great: "<b>Per-title encoding</b>: analyse each title, build its own ladder. 20–50% fewer bits at the same quality." },
+  { name: "☁️ Delivery", bad: "Serve video from app servers. Melts at the first popular video.", good: "Rent a CDN. Works at any scale, but per-byte fees forever.", great: "At PB/day, <b>own boxes inside ISPs</b> (Open Connect), pre-filled before releases. YouTube gets Google's edge." },
+  { name: "🧠 Homepage", bad: "One heavy model scores every video per request. Too slow.", good: "Precompute one list per user nightly. Fast but stale.", great: "<b>~40 rows</b>, each from cheap candidate generators, then a ranker with fresh signals. Cache for minutes; Trending as fallback." },
+  { name: "🖼️ Scrub previews", bad: "Ask the server for a thumbnail on every scrub. Thousands of calls.", good: "One small image per 10s. Still many requests.", great: "<b>Sprite sheet</b> made at transcode time. Minute 42 → frame 252 → row 252÷6, col 252%6. Zero server calls." },
+]);
+</script>
+</body>
+</html>

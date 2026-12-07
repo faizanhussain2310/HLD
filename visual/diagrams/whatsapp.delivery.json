@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "f23b1ea7-7f83-4855-92e4-f3620dc5503a",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-whatsapp-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/whatsapp.html",
+  "specification": {
+    "sha256": "d3fe0cf02bcb80fb803097fbd44b3b8d87a39aac971b2376420c109c951ebc73",
+    "bytes": 8099
+  },
+  "artifact": {
+    "sha256": "b0b04c3f7bdcbd455ee080ad648d8e0dd85e430d2b8459311107b8f3f1ec86ea",
+    "bytes": 829899
+  }
+}

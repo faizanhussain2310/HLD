@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BookMyShow: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🎬 BookMyShow</div>
+  <a class="notes" href="bookmyshow-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Alice and Bob want seat A5.<br>Only one sits there.</h1>
+  <p>It's the flash-sale design with a <b>seat map</b> instead of a counter. Two people racing for the same good seats is not the edge case; it <b>is</b> the workload.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>all-or-nothing seat hold + hold lifecycle</b></span><span class="pill">🧭 pairs with: flash-sale · payments-upi</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Browse, pick seats, hold them, pay, done. Never two people in one seat."</i> Then ask the questions below.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🎞️">Movies → showtimes → seat map</li><li data-i="💺">Pick seats → hold 10 min → pay</li><li data-i="🎟️">Ticket with QR on success</li><li data-i="↩️">Unpaid or cancelled seats return to the map</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="🛡️"><b>Zero double booking</b></li><li data-i="🧩">All requested seats or none</li><li data-i="🌊">Survive the Friday 9am rush</li><li data-i="👀">Seat map may be ~5s stale</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="🚪">Waiting-room internals (same as flash-sale)</li><li data-i="💳">Money path (payments-upi, unchanged)</li><li data-i="⭐">Reviews, recommendations</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">How long do we hold seats?</div><div class="b"><b>10 min.</b> Coupons, food, split payments take time. Holds convert better than pay-first.</div></div></div>
+    <div class="flip"><div><div class="f">If one of my 2 seats is gone, do I get the other?</div><div class="b"><b>No.</b> All or nothing. Half a booking is a broken booking.</div></div></div>
+    <div class="flip"><div><div class="f">Must the seat map be live?</div><div class="b">No, it's <b>advisory</b>. 3–5s stale is fine because the reserve step re-checks.</div></div></div>
+    <div class="flip"><div><div class="f">Max seats per booking?</div><div class="b"><b>10.</b> Stops one user holding a whole row.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: tiny data, hot seats</h2>
+  <p class="sub">Drag the sliders. A show is a few hundred seats. The red cards are what hurt.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    Contention is not even. <b>The best ~10% of seats get ~90% of the clicks</b>, and 100K people stare at one show's map. So: serve the map from CDN, and let one atomic script decide every hold.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Same split as flash sale. <b>Redis decides</b> holds with a seat set. <b>Postgres records</b> bookings. Three Postgres tables because a booking has many seats, and one seat row per show is what the UNIQUE wall needs.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/bookmyshow.html" title="bookmyshow architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/bookmyshow.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one booking, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two people, overlapping seats</h2>
+  <p class="sub">Step through tick by tick and watch the seats in the middle. Same race each time; only the code changes.</p>
+  <span class="k">Race 1: Alice wants A4+A5, Bob wants A5+A6</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: pay at 9:09:59, hold expires at 9:10:00</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🧭</span><b>Flash-sale skeleton</b>: waiting room, Redis arbiter, Kafka, Postgres, recon.</div>
+    <div><span>🗺️</span><b>The map is advisory</b>: CDN with a 3–5s TTL. The reserve step re-checks.</div>
+    <div><span>⚡</span><b>Lua: check ALL, then take ALL</b>. No partial holds, no double booking.</div>
+    <div><span>🧱</span><b>UNIQUE(show, seat)</b> in Postgres is the last wall if Redis ever lies.</div>
+    <div><span>⏰</span><b>Holds expire</b> via notify + delayed job + sweeper; release is a CAS.</div>
+    <div><span>💳</span><b>Money reuses payments-upi</b>: idempotency, saga, refund on lost race.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"It's the flash-sale design with a seat set instead of a counter. Admission before inventory, Redis as arbiter, Postgres as record, recon as repair. The map is advisory; the Lua check-all-then-take-all is the truth. Holds are 10-minute promises with three expiry layers and a CAS on the booking row. The money path is the payments design, unchanged."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "users", label: "People online at 9am Friday", min: 1e6, max: 20e6, step: 1e6, value: 10e6, fmt },
+    { id: "browse", label: "Share only browsing", min: 50, max: 99, step: 1, value: 95, fmt: x => x + "%" },
+    { id: "viewers", label: "People on ONE hot show's map", min: 1e3, max: 300e3, step: 1e3, value: 100e3, fmt },
+    { id: "ttl", label: "Seat-map cache TTL", min: 0, max: 10, step: 1, value: 3, fmt: x => x ? x + " s" : "no cache" },
+    { id: "click", label: "Hold attempts per viewer / min", min: .1, max: 2, step: .1, value: .5 },
+  ],
+  compute: v => {
+    const pageRps = v.users / 30, origin = pageRps * (1 - v.browse / 100);
+    const mapRps = v.viewers / 5, mapOrigin = v.ttl ? 1 / v.ttl : mapRps;
+    const holds = v.viewers * v.click / 60, hotSeat = holds * .9 / 30;
+    return [
+      { v: fmt(pageRps) + "/s", l: "page loads", h: "movie pages: same for all → CDN" },
+      { v: fmt(origin) + "/s", l: "reach our servers", h: "the buying 5%" },
+      { v: fmt(mapOrigin) + "/s", l: "seat-map reads at origin (hot show)", h: v.ttl ? "CDN refresh only" : "🔥 one hot key, 100K readers", pct: mapOrigin / 200, hot: mapOrigin > 1000 },
+      { v: fmt(holds) + "/s", l: "hold attempts on one show", h: "one Lua call each, easy for Redis" },
+      { v: fmt(hotSeat) + "/s", l: "clicks on each top seat", h: "90% of clicks on the best ~30 seats", pct: hotSeat * 2, hot: hotSeat > 20 },
+      { v: "~5 KB", l: "seat map per show", h: "storage is boring" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Redis", verdict: "yes", tag: "ARBITER", why: "A set of free seats per show. One Lua script checks all requested seats and takes all of them, with nothing in between. Takes the click storm. Rebuildable from Postgres." },
+    { name: "PostgreSQL", verdict: "yes", tag: "TRUTH", why: "Bookings, seats, payments. <code>UNIQUE(show_id, seat_id)</code> on live bookings is the final wall. CAS settles pay vs expiry." },
+    { name: "Kafka", verdict: "side", tag: "BUFFER", why: "Bursty <code>booking.created</code> events at 9am. Replay settles \"I paid but my seats show sold\". Lag sizes the admission waves." },
+    { name: "Postgres row locks only", verdict: "no", tag: "NO", why: "<code>SELECT … FOR UPDATE</code> on seat rows is correct, but 100K people clicking one show serialise on the DB." },
+    { name: "Cassandra / Dynamo", verdict: "no", tag: "NO", why: "No atomic multi-seat check-and-take. Last-write-wins = <b>two people in A5</b>." },
+  ],
+  tables: [
+    { name: "free:{show}", store: "Redis", short: "free seats", purpose: "A set of seat ids that are free right now. The Lua script removes seats on hold and adds them back on release.",
+      cols: [["key", "free:show42", ""], ["members", "SET of seat_id", "A1 … P20", "UNIQUE"]],
+      rows: [["key", "members"], ["free:show42", "A3 A6 A7 B1 …"]] },
+    { name: "holds:{show}", store: "Redis", short: "who holds what", purpose: "A hash: seat → booking id and expiry. Lets the map show \"held\" and lets recon count live holds.",
+      cols: [["field", "seat_id", "A4"], ["value", "booking_id:expiry", "b_31:09:10"]],
+      rows: [["seat", "value"], ["A4", "b_31:09:10"], ["A5", "b_31:09:10"]],
+      note: "Plus <code>idem:{K}</code> (SET NX, 24h) to bounce a double tap. All Redis keys are speed; Postgres is truth." },
+    { name: "show_seats", store: "PG", short: "one row per seat per show", purpose: "Every seat for every show and its state. Written by the consumer, not the click storm.",
+      cols: [["show_id", "BIGINT", "", "PK"], ["seat_id", "VARCHAR(4)", "A5", "PK"], ["status", "ENUM", "FREE · HELD · BOOKED", "CHECK"], ["booking_id", "VARCHAR(32) NULL", "", "FK"]],
+      rows: [["show", "seat", "status", "booking"], ["42", "A4", "BOOKED", "b_31"], ["42", "A5", "BOOKED", "b_31"], ["42", "A6", "FREE", ""]],
+      note: "PK <code>(show_id, seat_id)</code> = one row per seat, so two bookings can never own A5. Partition by show date; old shows go to cold storage." },
+    { name: "bookings", store: "PG", short: "one row per hold", purpose: "The booking. Its PK is the idempotency key from the phone, so a redelivered event can't make two.",
+      cols: [["booking_id", "VARCHAR(32)", "= K", "PK"], ["show_id", "BIGINT", "", "FK"], ["user_id", "BIGINT", ""], ["seats", "TEXT[]", "{A4,A5}"], ["status", "ENUM", "PENDING → CONFIRMED | CANCELLED", "CHECK"], ["expires_at", "TIMESTAMPTZ", "hold + 10 min"], ["amount", "BIGINT", "paise"]],
+      rows: [["booking_id", "user", "status", "expires_at"], ["b_31", "alice", "CONFIRMED", "09:10"], ["b_32", "bob", "PENDING", "09:11"]],
+      note: "Index <code>(status, expires_at)</code> powers the sweeper." },
+    { name: "shows", store: "PG", short: "catalog", purpose: "Movie, screen, time, price. Read-heavy and the same for everyone, so it's cached at CDN.",
+      cols: [["show_id", "BIGINT", "", "PK"], ["movie_id", "BIGINT", "", "FK"], ["screen_id", "BIGINT", "seat layout", "FK"], ["starts_at", "TIMESTAMPTZ", ""], ["price", "BIGINT", "paise"]] },
+  ],
+});
+
+/* ───── journey ───── */
+const PH = "📱 Alice's phone", R = "⚡ Redis", K = "📮 Kafka", P = "🗄️ Postgres";
+SD.journey(document.getElementById("journey"), {
+  key: "bookmyshow",
+  hops: [
+    { id: "app", icon: "📱", name: "Alice's app", sub: "makes the key", type: "client", about: {
+        what: "The phone. Shows the map, sends the seats Alice picked, and <b>creates booking key K when she taps Hold</b>.",
+        why: "Retries reuse K, so a lost reply never creates a second hold.",
+        fails: "Reply lost → retry with the same K → cached answer.",
+        analogy: "A cloakroom ticket. Same ticket, same coat." } },
+    { id: "cdn", icon: "🌐", name: "CDN", sub: "pages + map", type: "special", about: {
+        what: "Serves movie pages, showtimes, trailers, and the seat map with a <b>3–5s TTL</b>.",
+        why: "95% of 9am traffic is browsing, the same for everyone. The map is advisory, so a few seconds stale is safe.",
+        fails: "Cold cache = herd on origin. Pre-warm hot shows; one request refills while others wait.",
+        analogy: "The poster outside the cinema. Nobody asks the box office for it." } },
+    { id: "wr", icon: "🚪", name: "Waiting room", sub: "only at 9am", type: "service", about: {
+        what: "Same as flash sale: <code>INCR next_token</code>, waves every 2s, a <b>signed cookie</b> when it's your turn.",
+        why: "Turns on only for hot openings. Turns 10M arrivals into a trickle the arbiter can take.",
+        fails: "Poll storm. Status page comes from CDN; phones poll with random 3–7s jitter.",
+        analogy: "A rope line outside the box office on release day." } },
+    { id: "map", icon: "🗺️", name: "Seat Map API", sub: "advisory view", type: "service", about: {
+        what: "Builds the map from <code>free:{show}</code> and <code>holds:{show}</code>. For people mid-booking, sends small seat diffs over a WebSocket.",
+        why: "The map only <b>shows</b>. It never decides. That's why it can be cached and a bit stale.",
+        fails: "100K readers on one key overload a Redis node. Fix: read replicas + CDN TTL.",
+        analogy: "A seating chart on the wall. The usher decides who sits." } },
+    { id: "api", icon: "⚙️", name: "Reserve API", sub: "cookie · idem", type: "service", about: {
+        what: "Checks the cookie (HMAC, no DB), rate limits, max 10 seats, <code>SET idem:K NX</code>, then calls the Lua script.",
+        why: "Stops bots and repeats before they reach the arbiter.",
+        fails: "Stateless pods. One dies, the app retries with the same K.",
+        analogy: "The usher who checks your token before letting you to the counter." } },
+    { id: "redis", icon: "⚡", name: "Redis (arbiter)", sub: "Lua all-or-nothing", type: "cache", about: {
+        what: "Lua with <b>two loops</b>: loop 1 checks every seat is in <code>free</code>; loop 2 removes them all and writes the holds.",
+        why: "One loop that checks and takes per seat could take A4, then find A5 gone: a <b>half booking</b>. Two loops = all or nothing.",
+        fails: "Replica promotes. Recon rebuilds <code>free = all seats − booked − live holds</code> from Postgres.",
+        analogy: "A clerk who checks both seats are free before stamping either." } },
+    { id: "kafka", icon: "📮", name: "Kafka + consumer", sub: "burst buffer", type: "queue", about: {
+        what: "API publishes <code>booking.created</code>. A consumer writes bookings and seat rows into Postgres at its own pace.",
+        why: "9am is bursty. Lag waits on disk, replay settles disputes.",
+        fails: "Broker dies: replica leads, producer retries. Consumer lags: add consumers, shrink waves.",
+        analogy: "A tray of booking slips the back office files in order." } },
+    { id: "db", icon: "🗄️", name: "Postgres", sub: "the record", type: "db", about: {
+        what: "<code>bookings</code> and <code>show_seats</code>. PK <code>(show, seat)</code> means one owner per seat.",
+        why: "Tickets, refunds and disputes need a durable record. CAS on <code>bookings.status</code> settles races.",
+        fails: "Failover ~20s. Consumer doesn't commit its offset, re-reads, inserts with ON CONFLICT DO NOTHING.",
+        analogy: "The box office's master register." } },
+    { id: "pay", icon: "💳", name: "Payment", sub: "payments-upi", type: "service", about: {
+        what: "The payments design, unchanged. On success: <code>UPDATE bookings SET CONFIRMED WHERE status='PENDING'</code>.",
+        why: "Designs compose. Seat release is the cheap half; refunds are the expensive half.",
+        fails: "Card declined → retry another method within the hold. Lost race to expiry → refund.",
+        analogy: "Paying at the counter while your seats are on hold." } },
+    { id: "expiry", icon: "⏰", name: "Expiry + recon", sub: "puts seats back", type: "workers", about: {
+        what: "Key-expiry notice + delayed job + <b>sweeper</b> on <code>expires_at</code>. Release = CAS to CANCELLED, seats back to <code>free</code>.",
+        why: "Notices can be lost. The sweeper reads Postgres, so it never misses.",
+        fails: "Late? Runs again. Release is idempotent. Recon fixes Redis drift.",
+        analogy: "The usher who frees seats nobody turned up for." } },
+  ],
+  initial: {
+    [PH + " › screen"]: "Movie page",
+    [R + " › free:show42"]: "A3 A4 A5 A6 …",
+    [R + " › holds:show42"]: "empty",
+    [R + " › idem:b_31"]: "none",
+    [K + " › booking.created"]: "none",
+    [P + " › bookings[b_31]"]: "none",
+    [P + " › show_seats A4,A5"]: "FREE",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Friday 9:00. Bookings open for a big film. Alice opens the <b>7pm show, screen 2</b>." },
+    /*1*/ { hop: "cdn", text: "Movie page and showtimes come from the CDN. Origin untouched." },
+    /*2*/ { hop: "wr", text: "Hot opening, so the waiting room is on. Alice is <b>#12,408</b>; a few waves later she gets a signed cookie.", set: { [PH + " › screen"]: "Your turn" } },
+    /*3*/ { hop: "map", text: "Seat map from CDN (3s old). A4 and A5 look free. She picks them, <b>₹600</b> total.", set: { [PH + " › screen"]: "Picked A4 + A5" } },
+    /*4*/ { hop: "api", text: "Alice taps Hold. App makes <code>K = b_31</code>. Cookie HMAC ✓, <code>SET idem:K NX</code> ✓.", set: { [R + " › idem:b_31"]: "IN_FLIGHT" } },
+    /*5*/ { hop: "redis", text: "Lua loop 1: A4 free ✓, A5 free ✓. Loop 2: <code>SREM</code> both, <code>HSET</code> holds until 9:10.", set: { [R + " › free:show42"]: "A3 A6 …", [R + " › holds:show42"]: "A4,A5 → b_31 till 9:10" } },
+    /*6*/ { hop: "kafka", text: "API publishes <code>booking.created(b_31)</code>, gets the ack.", set: { [K + " › booking.created"]: "b_31 queued" } },
+    /*7*/ { hop: "app", text: "Alice sees <b>Seats held. Pay in 10:00</b>.", set: { [R + " › idem:b_31"]: "COMPLETE ✓", [PH + " › screen"]: "Held, pay in 10:00" } },
+    /*8*/ { hop: "db", text: "Consumer inserts <code>bookings(b_31, PENDING)</code> and marks A4, A5 HELD. ON CONFLICT DO NOTHING.", set: { [K + " › booking.created"]: "consumed ✓", [P + " › bookings[b_31]"]: "PENDING", [P + " › show_seats A4,A5"]: "HELD (b_31)" } },
+    /*9*/ { hop: "pay", text: "Alice pays <b>₹600</b> via the payments flow. Bank says SUCCESS." },
+    /*10*/{ hop: "db", text: "<code>UPDATE bookings SET CONFIRMED WHERE id=b_31 AND status='PENDING'</code> → 1 row. Seats BOOKED.", set: { [P + " › bookings[b_31]"]: "CONFIRMED", [P + " › show_seats A4,A5"]: "BOOKED" } },
+    /*11*/{ hop: "redis", text: "<code>HDEL holds A4 A5</code>. They stay out of <code>free</code> for good.", set: { [R + " › holds:show42"]: "empty" } },
+    /*12*/{ hop: "app", text: "Alice gets her <b>🎟️ ticket with QR</b>.", set: { [PH + " › screen"]: "🎟️ A4, A5 booked" } },
+    /*13*/{ hop: "expiry", text: "Sweeper: nothing to free for b_31. Recon: all seats − booked − holds = Redis free set ✓." },
+  ],
+  failures: [
+    { id: "cdncold", hop: "cdn", title: "CDN cold at 9am", at: 1, resume: 2, steps: [
+      { hop: "cdn", kind: "bad", text: "New film, empty edge cache. 10M page loads miss and hit origin.", set: { "down:cdn": true } },
+      { hop: "app", kind: "retry", text: "Origin returns 503. Phones retry after a random 1–3s." },
+      { hop: "cdn", kind: "fix", text: "One request refills the edge, the rest wait for it. Next time: <b>pre-warm before 9am</b>.", set: { "down:cdn": false } },
+    ]},
+    { id: "pollstorm", hop: "wr", title: "Queue poll storm", at: 2, resume: 2, steps: [
+      { hop: "wr", kind: "bad", text: "10M phones poll every 5s in step: <b>2M requests a second</b>.", set: { "down:wr": true } },
+      { hop: "cdn", kind: "fix", text: "\"How far is the line\" is the same for all → CDN caches it. Origin just moves one number." },
+      { hop: "app", kind: "fix", text: "Phones poll after a <b>random 3–7s</b>. The waves smooth out.", set: { "down:wr": false } },
+    ]},
+    { id: "hotmap", hop: "map", title: "Hot seat map", at: 3, resume: 4, steps: [
+      { hop: "map", kind: "bad", text: "100K people read one show's map. The Redis node holding <code>free:show42</code> maxes out.", set: { "down:map": true } },
+      { hop: "app", kind: "retry", text: "Map request times out. App retries once after a short random wait." },
+      { hop: "map", kind: "fix", text: "Serve the map from CDN (3s TTL) and Redis read replicas. Staleness is safe: Lua re-checks.", set: { "down:map": false } },
+    ]},
+    { id: "double", hop: "api", title: "Double tap Hold", at: 5, resume: 5, steps: [
+      { hop: "app", kind: "bad", text: "Alice taps Hold twice. Second request, <b>same K</b>." },
+      { hop: "api", kind: "fix", text: "<code>SET idem:K NX</code> fails → <b>409 in progress</b>. Never reaches Lua." },
+      { hop: "api", kind: "info", text: "The first request carries on ↓" },
+    ]},
+    { id: "conflict", hop: "redis", title: "Bob got A5 first", at: 5, steps: [
+      { hop: "redis", kind: "bad", text: "Bob's script ran first and took A5+A6. Alice's loop 1 finds <b>A5 missing</b> → CONFLICT [A5]. Loop 2 never runs; A4 stays free.", set: { [R + " › free:show42"]: "A3 A4 …", [R + " › holds:show42"]: "A5,A6 → Bob" } },
+      { hop: "map", kind: "info", text: "The API returns the fresh map. A5 now shows as taken.", set: { [R + " › idem:b_31"]: "COMPLETE (conflict)", [PH + " › screen"]: "A5 just went. Pick again" } },
+      { hop: "app", kind: "retry", text: "Alice picks <b>A3 + A4</b>. A new tap, so a new key <code>b_33</code>." },
+      { hop: "redis", kind: "fix", text: "Lua: A3 ✓, A4 ✓ → taken. Alice holds two seats side by side; the flow continues as before.", set: { [R + " › free:show42"]: "A7 …", [R + " › holds:show42"]: "A5,A6 → Bob · A3,A4 → Alice", [PH + " › screen"]: "Held A3+A4, pay in 10:00" } },
+    ]},
+    { id: "redisdown", hop: "redis", title: "Redis dies mid-rush", at: 5, resume: 6, steps: [
+      { hop: "redis", kind: "bad", text: "Primary crashes. Finished scripts were atomic; the last ~1s of holds may be lost.", set: { "down:redis": true, [R + " › idem:b_31"]: "lost" } },
+      { hop: "app", kind: "retry", text: "503 → app retries with the same K after 0.5s, 1s, 2s." },
+      { hop: "expiry", kind: "fix", text: "Replica promotes. Recon rebuilds <code>free = all − booked − live holds</code> from Postgres.", set: { "down:redis": false } },
+      { hop: "redis", kind: "fix", text: "Retry runs Lua → A4, A5 held.", set: { [R + " › idem:b_31"]: "IN_FLIGHT", [R + " › free:show42"]: "A3 A6 …", [R + " › holds:show42"]: "A4,A5 → b_31 till 9:10" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka broker dies", at: 6, resume: 7, steps: [
+      { hop: "kafka", kind: "bad", text: "Partition leader dies before the ack. Redis already holds the seats.", set: { "down:kafka": true } },
+      { hop: "kafka", kind: "retry", text: "Producer retries (<code>acks=all</code>, idempotent). A replica takes over in seconds.", set: { "down:kafka": false } },
+      { hop: "kafka", kind: "fix", text: "Event lands once. If it never had, the hold expires in Redis and the seats come back.", set: { [K + " › booking.created"]: "b_31 queued" } },
+    ]},
+    { id: "drop", hop: "app", title: "Reply lost on the phone", at: 7, resume: 7, steps: [
+      { hop: "app", kind: "bad", text: "Wi-Fi drops. Alice never sees \"held\". Did she get the seats?" },
+      { hop: "app", kind: "retry", text: "App retries Hold with the <b>same K</b>." },
+      { hop: "api", kind: "fix", text: "<code>idem:K</code> is COMPLETE → cached reply. No second Lua call, no conflict with herself.", set: { [R + " › idem:b_31"]: "COMPLETE ✓" } },
+    ]},
+    { id: "dbdown", hop: "db", title: "Postgres fails over", at: 8, resume: 9, steps: [
+      { hop: "db", kind: "bad", text: "Primary dies during the insert. It rolls back.", set: { "down:db": true } },
+      { hop: "kafka", kind: "retry", text: "Consumer <b>doesn't commit its offset</b>, so it reads b_31 again with backoff." },
+      { hop: "db", kind: "fix", text: "New primary in ~20s. Insert with ON CONFLICT DO NOTHING → one booking.", set: { "down:db": false, [K + " › booking.created"]: "consumed ✓", [P + " › bookings[b_31]"]: "PENDING", [P + " › show_seats A4,A5"]: "HELD (b_31)" } },
+    ]},
+    { id: "declined", hop: "pay", title: "Card declined", at: 9, resume: 10, steps: [
+      { hop: "pay", kind: "bad", text: "Alice's card is declined. Her hold still has 7 minutes.", set: { "down:pay": true, [PH + " › screen"]: "✗ Card declined, 7:00 left" } },
+      { hop: "app", kind: "retry", text: "She pays by UPI instead. New payment attempt, <b>same booking b_31</b>.", set: { "down:pay": false } },
+      { hop: "pay", kind: "fix", text: "UPI succeeds. ₹600 paid once; the declined card was never charged." },
+    ]},
+    { id: "abandon", hop: "expiry", title: "Alice walks away", at: 9, steps: [
+      { hop: "app", kind: "bad", text: "Alice closes the app. 10 minutes pass. The expiry notice is <b>lost</b>." },
+      { hop: "expiry", kind: "retry", text: "Delayed job is late. Sweeper finds <code>PENDING AND expires_at &lt; now</code>." },
+      { hop: "db", kind: "fix", text: "CAS: <code>SET CANCELLED WHERE status='PENDING'</code> → 1 row. Seats FREE.", set: { [P + " › bookings[b_31]"]: "CANCELLED", [P + " › show_seats A4,A5"]: "FREE" } },
+      { hop: "redis", kind: "fix", text: "<code>SADD free A4 A5</code>, <code>HDEL holds</code>. \"2 seats just came back\" on everyone's map.", set: { [R + " › free:show42"]: "A3 A4 A5 A6 …", [R + " › holds:show42"]: "empty", [PH + " › screen"]: "⌛ Hold expired" } },
+    ]},
+    { id: "payrace", hop: "pay", title: "Pay vs expiry race", at: 10, steps: [
+      { hop: "pay", kind: "bad", text: "Payment succeeds at <b>9:09:59</b>. Sweeper fires at <b>9:10:00</b>. Clocks differ. Who wins?" },
+      { hop: "db", kind: "info", text: "Both run <code>… WHERE status='PENDING'</code>. Postgres runs one first. Here, expiry wins.", set: { [P + " › bookings[b_31]"]: "CANCELLED", [P + " › show_seats A4,A5"]: "FREE" } },
+      { hop: "redis", kind: "info", text: "Seats go back to free.", set: { [R + " › free:show42"]: "A3 A4 A5 A6 …", [R + " › holds:show42"]: "empty" } },
+      { hop: "pay", kind: "fix", text: "Confirm gets <b>0 rows</b> → refund ₹600 via the payment saga. Alice rejoins at the <b>front</b> of the line (fairness patch).", set: { [PH + " › screen"]: "↩️ Refunded ₹600" } },
+    ]},
+    { id: "drift", hop: "expiry", title: "Recon finds drift", at: 13, steps: [
+      { hop: "expiry", kind: "bad", text: "Redis shows A9 held, but Postgres has no live booking for it. Its event was lost." },
+      { hop: "expiry", kind: "fix", text: "Recon: <code>free = all − booked − live holds</code>. A9 goes back to free. History in Postgres is untouched." },
+      { hop: "expiry", kind: "info", text: "Double booking is <b>prevented</b> by Lua + UNIQUE. Ghost holds are <b>repaired</b> by recon." },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Alice wants <b>A4+A5</b>. Bob wants <b>A5+A6</b>. Both tap Hold at the same instant. They overlap on A5. <b>Exactly one gets A5, and nobody gets half a booking.</b>",
+  lanes: { a: "👩 Alice: A4+A5", b: "👨 Bob: A5+A6" },
+  row: "free:show42", initial: { free: "A4 A5 A6", Alice: "none", Bob: "none" },
+  strategies: [
+    { name: "Check each seat, then take", tag: "bad", steps: [
+      { lane: "a", text: "<code>SISMEMBER</code> A4 ✓ A5 ✓" },
+      { lane: "b", text: "<code>SISMEMBER</code> A5 ✓ A6 ✓" },
+      { lane: "a", text: "<code>SREM</code> A4 A5 → mine", set: { free: "A6", Alice: "A4 A5" } },
+      { lane: "b", kind: "bad", text: "<code>SREM</code> A5 A6 → \"mine\" (A5 already gone, ignored)", set: { free: "empty", Bob: "A5 A6 😱" } },
+    ], verdict: "💥 <b>Two people in A5.</b> Check and take are separate trips, and Bob slipped into the gap." },
+    { name: "SETNX per seat, in a loop", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SETNX seat:A4</code> ✓", set: { free: "A5 A6", Alice: "A4" } },
+      { lane: "b", kind: "ok", text: "<code>SETNX seat:A5</code> ✓", set: { free: "A6", Bob: "A5" } },
+      { lane: "a", kind: "bad", text: "<code>SETNX seat:A5</code> ✗ → must undo A4" },
+      { lane: "b", kind: "ok", text: "<code>SETNX seat:A6</code> ✓", set: { free: "empty", Bob: "A5 A6" } },
+      { lane: "a", kind: "fix", text: "<code>DEL seat:A4</code>", set: { free: "A4", Alice: "none" } },
+    ], verdict: "✅ No double booking. But Alice briefly held a lonely A4, and if her pod crashed before the undo, A4 is stuck until TTL." },
+    { name: "Postgres FOR UPDATE (sorted)", tag: "good", steps: [
+      { lane: "a", text: "<code>SELECT … WHERE seat IN (A4,A5) ORDER BY seat FOR UPDATE</code> → locked", set: { Alice: "locking" } },
+      { lane: "b", kind: "retry", text: "Same for A5, A6 → ⏳ waits on A5" },
+      { lane: "a", kind: "ok", text: "Both FREE → HELD. COMMIT.", set: { free: "A6", Alice: "A4 A5" } },
+      { lane: "b", kind: "ok", text: "A5 is HELD → rollback, \"pick again\"" },
+    ], verdict: "✅ Correct, all or nothing. Sorting locks prevents deadlock. But 100K clickers on one show serialise on the DB." },
+    { name: "Lua: check all, then take all", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Loop 1: A4 ✓ A5 ✓. Loop 2: take both.", set: { free: "A6", Alice: "A4 A5" } },
+      { lane: "b", kind: "retry", text: "Bob's script waits; Redis runs one at a time" },
+      { lane: "b", kind: "ok", text: "Loop 1: A5 ✗ → CONFLICT [A5]. Loop 2 never runs; A6 stays free." },
+    ], verdict: "🏆 <b>All or nothing in one atomic call</b>, at Redis speed. No partial holds to undo. <code>UNIQUE(show, seat)</code> in Postgres is the backup wall. <b>This is the answer to give.</b>" },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Alice's hold on A4+A5 ends at 9:10:00. Her payment confirms at 9:09:59 and the sweeper fires at the same moment. Server clocks differ by a second or two.",
+  lanes: { a: "💳 Payment confirm", b: "⏰ Expiry sweeper" },
+  row: "bookings · b_31", initial: { status: "PENDING", seats: "HELD", "Alice charged": "yes", lock: null },
+  strategies: [
+    { name: "Compare timestamps", tag: "bad", steps: [
+      { lane: "a", text: "Payment server: 9:09:59 → valid" },
+      { lane: "b", text: "Sweeper: 9:10:01 → expired" },
+      { lane: "a", text: "<code>SET CONFIRMED</code>, seats BOOKED", set: { status: "CONFIRMED", seats: "BOOKED" } },
+      { lane: "b", kind: "bad", text: "<code>SET CANCELLED</code>, seats back to free", set: { status: "CANCELLED", seats: "FREE 😱" } },
+    ], verdict: "💥 Alice paid, then her seats were resold to someone else. <b>Clocks lie</b>." },
+    { name: "SELECT … FOR UPDATE", tag: "good", steps: [
+      { lane: "a", text: "Lock row → PENDING", set: { lock: "payment" } },
+      { lane: "b", kind: "retry", text: "Lock row → ⏳ waits" },
+      { lane: "a", kind: "ok", text: "Confirm, seats BOOKED", set: { status: "CONFIRMED", seats: "BOOKED", lock: null } },
+      { lane: "b", kind: "ok", text: "Reads CONFIRMED → skip" },
+    ], verdict: "✅ Correct. Holds a lock across a round trip; fine since one booking row isn't hot." },
+    { name: "CAS: WHERE status='PENDING'", tag: "great", steps: [
+      { lane: "b", kind: "ok", text: "<code>UPDATE … SET CANCELLED WHERE status='PENDING'</code> → <b>1 row</b>, release seats", set: { status: "CANCELLED", seats: "FREE" } },
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET CONFIRMED WHERE status='PENDING'</code> → <b>0 rows</b> → refund", set: { "Alice charged": "refunded" } },
+    ], verdict: "🏆 One statement, one winner. The loser sees 0 rows and behaves: refund, then <b>priority re-entry</b> for Alice." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "💺 Multi-seat hold", bad: "Check and take one seat at a time. Two people end up in A5, or one gets half a booking.", good: "Row locks in Postgres, sorted by seat. Correct, but the show's clickers serialise on the DB.", great: "<b>Lua: loop 1 checks all, loop 2 takes all</b>. Returns CONFLICT with the missing seats so the app redraws." },
+  { name: "🗺️ Map for 100K viewers", bad: "Every viewer reads Redis every second. One hot key melts.", good: "WebSockets for everyone. Fresh, but it's a fleet for 10M sockets.", great: "<b>CDN with 3–5s TTL</b> + Redis replicas. Small WebSocket diffs only for people mid-booking." },
+  { name: "⏰ Hold lifecycle", bad: "Rely on Redis expiry notices. Lost ones leave seats stuck forever.", good: "Add a delayed job. Better, but jobs get lost too.", great: "Notice + delayed job + <b>sweeper on expires_at</b>. One idempotent release: CAS, SADD back, publish <code>seats.returned</code>." },
+  { name: "⚖️ Fairness", bad: "Pay-first: pick seats, lose them while typing the card number.", good: "Shorter 5-min holds. More seats move, more people time out at checkout.", great: "<b>10-min hold</b> + if you lose to expiry, <b>re-enter at the front</b>. Say it unprompted." },
+  { name: "💳 Refunds", bad: "Free the seats and hope the refund job runs.", good: "Refund with retries. Can double-refund on retry.", great: "<b>Reuse payments-upi</b>: idempotency key, saga refund, recon against the provider. Designs compose." },
+]);
+</script>
+</body>
+</html>

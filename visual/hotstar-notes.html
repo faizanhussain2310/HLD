@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design JioHotstar — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+  .stat.c5 .n { color: var(--cyan); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  /* ── architecture diagram ── */
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-lane:last-child { margin-bottom: 0; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 190px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.cdn { border-color: var(--cyan); }
+  .node.cdn .tag { background: rgba(57,210,224,.15); color: var(--cyan); }
+  .node.special { border-color: var(--pink); }
+  .node.special .tag { background: rgba(247,120,186,.15); color: var(--pink); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  /* ── simulator ── */
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.primary:hover { background: #388bfd; color: #fff; }
+  .btn.danger { border-color: var(--red); color: var(--red); }
+  .btn.danger:hover { background: rgba(248,81,73,.12); }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .mode-tabs { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .mode-tabs button { background: transparent; border: none; color: var(--muted); padding: 8px 14px; cursor: pointer; font-size: .76rem; font-family: monospace; }
+  .mode-tabs button.on { background: var(--panel2); color: var(--blue); }
+
+  #wicket-canvas { width: 100%; height: 280px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; display: block; }
+  .sim-readout { margin-top: 12px; font-family: monospace; font-size: .78rem; color: var(--muted); min-height: 20px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+  .sim-stats { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 10px; font-family: monospace; font-size: .78rem; }
+  .sim-stats b { font-size: 1rem; }
+
+  .cdn-strip { display: flex; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+  .cdn-box {
+    flex: 1; min-width: 170px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 14px; transition: border-color .4s, opacity .4s;
+  }
+  .cdn-box .h { display: flex; justify-content: space-between; font-family: monospace; font-size: .78rem; }
+  .cdn-box .share { height: 8px; border-radius: 4px; background: var(--panel2); margin-top: 8px; overflow: hidden; }
+  .cdn-box .share i { display: block; height: 100%; background: var(--cyan); transition: width .3s; }
+  .cdn-box.dead { border-color: var(--red); opacity: .55; }
+  .cdn-box.dead .share i { background: var(--red); }
+  .cdn-box .health { color: var(--green); }
+  .cdn-box.dead .health { color: var(--red); }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#est">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#wicket">4 · Wicket Simulator</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design JioHotstar</h1>
+  <p class="lead">Live streaming to 65M people at once — the most famous scaling story in Indian engineering. The round is won by one insight: <strong>separate the data plane from the control plane</strong>. Video bytes never touch your servers.</p>
+  <div class="hero-badges">
+    <span class="badge">45-min round</span>
+    <span class="badge">Core skill tested: <b>data plane / control plane split + surviving spikes</b></span>
+    <span class="badge">Difficulty: <b>senior India staple</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — agree before drawing</h2>
+  <p>One-line restatement: <em>"Stream a cricket match live to 65M concurrent viewers, sub-3s startup, zero full outage."</em> Then ask and propose defaults.</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>Live stream + VOD replay</li>
+        <li>Adaptive bitrate (ABR) — player keeps a few quality levels and switches between them based on network speed</li>
+        <li>Sub-3s startup, entitlement + geo check</li>
+        <li>Live scorecard + on-screen concurrency counter</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Recommendations / social feed → not sacred, first to shed</li>
+        <li>Chat / scorecard push → websockets, a separate small design</li>
+        <li>WebRTC → wrong tool (per-viewer server cost, CDN can't serve it)</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Consistency + latency budget — state this early</span>
+    <ul style="margin:0">
+      <li><strong>Play button → sacred.</strong> Zero full outage at 65M is the non-functional requirement.</li>
+      <li><strong>Scorecard → 3–5s stale is fine</strong> (that's just TV latency; cache it at the edge).</li>
+      <li><strong>Concurrency counter → approximate by design</strong> ("65.2M watching" — nobody eyeballs the last digits).</li>
+      <li><strong>Cost → justified only for a 3-hour peak</strong> that is 10–50× baseline. Traffic is scheduled — scaling is predictive, not reactive.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="est" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — cite these, they're verified</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">65.2M</div><div class="d">concurrent — 2026 T20 WC semi-final (world record)</div></div>
+    <div class="stat c4"><div class="n">~500K</div><div class="d">NEW concurrent viewers / minute when a wicket falls</div></div>
+    <div class="stat c5"><div class="n">5+ Tbps</div><div class="d">peak egress (5.7 Tbps at just 10M concurrent, 2019)</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c2"><div class="n">~90%</div><div class="d">CDN cache hit ratio → origin sees ~10% of edge requests</div></div>
+    <div class="stat c3"><div class="n">325 Tbps</div><div class="d">raw if you served it yourself: 65M × ~5 Mbps — a country's internet</div></div>
+    <div class="stat c2"><div class="n">~100s of GB</div><div class="d">storage per match — a few dollars. Storage is irrelevant.</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    <strong>90 seconds to boot a server vs 60 seconds for the spike to resolve.</strong> A wicket dumps 500K new viewers/min; by the time reactive autoscaling finishes booting pods, the moment is over — you finished turning on the AC after the party ended. This is <em>why</em> the whole design is predictive pre-warming, not reaction. 800+ microservices on EKS are ladder-provisioned per projected million-concurrent, hours before the match.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — encode once, serve from CDN, adapt on device</h2>
+  <p>The one insight that separates candidates: <strong>the data plane (video bytes) is not the control plane (your APIs)</strong>. Origin handles a burst of <em>session starts</em>; the CDN edge handles the continuous river of <em>segment fetches</em>. Candidates who route video through app servers fail the round.</p>
+
+  <div class="arch">
+    <!-- INGEST LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">ingest · live</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">🎥</span><div class="t">Stadium Camera</div><div class="s">one feed in — the whole system multiplies it from here</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🎬</span><div class="t">Transcoder Farm</div><div class="s">makes the ABR ladder ONCE: 4K/1080p/720p/480p/360p → 2–6s segments + manifest</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Origin Store</div><div class="s">object storage — a steady trickle of new segment files is the ONLY thing it ever serves</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">🛡️</span><div class="t">Origin Shield</div><div class="s">shared cache in front of origin — collapses 200 edge misses into ONE origin pull</div><span class="tag">CACHE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- DELIVERY LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">data plane · Tbps</span>
+      <div class="arch-row">
+        <div class="node cdn"><span class="icon">☁️</span><div class="t">Multi-CDN</div><div class="s">Akamai + CloudFront + Cloudflare — no single vendor carries 5+ Tbps or is a SPOF for a final</div><span class="tag">CDN</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node client"><span class="icon">📺</span><div class="t">Player</div><div class="s">measures its own download speed each segment, picks its rung locally — adaptation lives ON DEVICE</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node special"><span class="icon">📶</span><div class="t">ABR on device</div><div class="s">down-shift fast (blur beats freeze), up-shift slowly (no flip-flop). Viewer #65,000,001 costs the server zero extra work</div><span class="tag">SPECIAL</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- CONTROL LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">control plane · once per session</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">Viewer</div><div class="s">taps play</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">⚙️</span><div class="t">API Gateway</div><div class="s">Envoy — auth, entitlement check, geo</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">⚡</span><div class="t">Entitlement Cache</div><div class="s">Redis — "is this user subscribed, how many devices?" checked per session start, not per segment</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🎫</span><div class="t">Signed URLs</div><div class="s">short-lived token baked into the URL: "subscribed? here are your CDN tickets" — then CDN only, for hours</div><span class="tag">SERVICE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- WORKERS LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">telemetry · async</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">💓</span><div class="t">Heartbeats</div><div class="s">65M players ping every ~30s</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">🔧</span><div class="t">Rollup Workers</div><div class="s">HyperLogLog per time window — millions of distinct users in ~12KB at ~0.8% error</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">📊</span><div class="t">Concurrency Rollups</div><div class="s">append-only, approximate by design — feeds the on-screen counter AND the autoscaler</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node special"><span class="icon">📈</span><div class="t">Autoscaler</div><div class="s">keyed on CONCURRENCY (leading indicator), not CPU (lagging)</div><span class="tag">SPECIAL</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--cyan)"></span>cdn</span>
+      <span><span class="swatch" style="background:var(--green)"></span>cache (fast, losable)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database (durable truth)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>workers (async)</span>
+      <span><span class="swatch" style="background:var(--pink)"></span>special</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why CDN, never your servers, for video?</strong> 65M × 5 Mbps = 325 Tbps; the biggest API fleet on earth serves ~1 Tbps. Route video through your servers and you need a country's internet for one afternoon. <em>"My servers sell tickets; the CDN holds the concert."</em></li>
+      <li><strong>Why multi-CDN?</strong> No single vendor carries 5+ Tbps, and no single vendor can be a single point of failure for a World Cup final. Trade-off to name: same file cached in multiple places + signed-URL auth must work across all vendors.</li>
+      <li><strong>Why an origin shield?</strong> Every brand-new segment is a cache miss at ~200 edge locations simultaneously → 200 origin hits every 2s. Shield = one shared cache: edge 1 pulls shield, shield pulls origin ONCE. 65M viewers become single-digit origin reads per segment. Volunteer this unprompted.</li>
+      <li><strong>Why signed URLs?</strong> The CDN can't check subscriptions — it serves whoever holds a valid ticket. Your API checks the ticket once per session; URLs expire in 1–4h; mid-match expiry → player silently fetches a fresh one.</li>
+      <li><strong>Why encode once, adapt on device?</strong> You cannot do 65M encodes. You do 6 (the ladder) and let each player self-select by measuring its own download speed. Honest caveat: standard HLS runs 15–30s behind live — fine for cricket, not for betting; LL-HLS trades segment cacheability for seconds of latency, pick per event.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="wicket" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Wicket spike simulator — where the round is won</h2>
+  <p>Match is live at ~20M. Drop a wicket (every Indian viewer opens the app). Watch <strong style="color:var(--blue)">demand</strong> vs <strong style="color:var(--green)">provisioned capacity</strong> under both scaling strategies — then kill a CDN mid-final.</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <div class="mode-tabs" id="mode-tabs">
+        <button data-mode="prewarm" class="on">PRE-WARMED (predictive)</button>
+        <button data-mode="reactive">REACTIVE AUTOSCALING</button>
+      </div>
+      <button class="btn primary" id="btn-wicket">🏏 Wicket falls (+500K/min)</button>
+      <button class="btn danger" id="btn-cdnkill">💥 Kill CDN A</button>
+      <button class="btn reset" id="btn-reset">reset</button>
+    </div>
+    <canvas id="wicket-canvas" width="1020" height="280"></canvas>
+    <div class="sim-stats">
+      <span>concurrent: <b id="st-demand" style="color:var(--blue)">20.0M</b></span>
+      <span>capacity: <b id="st-cap" style="color:var(--green)">22.0M</b></span>
+      <span>rejected session starts: <b id="st-reject" style="color:var(--red)">0</b></span>
+      <span>server warm-up: <b style="color:var(--amber)">~90s</b> vs spike life: <b style="color:var(--amber)">~60s</b></span>
+    </div>
+
+    <div class="cdn-strip" id="cdn-strip">
+      <div class="cdn-box" id="cdn-a">
+        <div class="h"><span>☁️ CDN A — Akamai</span><span class="health">● healthy</span></div>
+        <div class="share"><i style="width:50%"></i></div>
+        <div style="font-size:.7rem;color:var(--muted);margin-top:6px" class="pct">50% of traffic</div>
+      </div>
+      <div class="cdn-box" id="cdn-b">
+        <div class="h"><span>☁️ CDN B — CloudFront</span><span class="health">● healthy</span></div>
+        <div class="share"><i style="width:30%"></i></div>
+        <div style="font-size:.7rem;color:var(--muted);margin-top:6px" class="pct">30% of traffic</div>
+      </div>
+      <div class="cdn-box" id="cdn-c">
+        <div class="h"><span>☁️ CDN C — Cloudflare</span><span class="health">● healthy</span></div>
+        <div class="share"><i style="width:20%"></i></div>
+        <div style="font-size:.7rem;color:var(--muted);margin-top:6px" class="pct">20% of traffic</div>
+      </div>
+    </div>
+
+    <div class="sim-readout" id="sim-readout">Match live at 20M concurrent. Try: a wicket under REACTIVE mode, then under PRE-WARMED. Then kill CDN A.</div>
+  </div>
+
+  <div class="panel say">
+    <span class="label">The story to tell when you kill a CDN</span>
+    "At PhonePe I built the multi-CDN failover layer: real-time health telemetry detects a degrading vendor, retries are <strong>scoped to connection-level failures only</strong> (never mid-stream), and clients re-route to a healthy CDN — recovery in <strong>under 20 seconds</strong>, mid-match, invisible to users."
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>Pre-warm + ladder scaling</td><td>Pure reactive autoscaling</td><td>90s boot vs 60s spike — reactive mathematically cannot win. Events are scheduled, so the cost is justified.</td></tr>
+    <tr><td>Multi-CDN</td><td>Single best CDN</td><td>Redundancy + aggregate Tbps capacity > operational simplicity. No vendor survives being the SPOF of a final.</td></tr>
+    <tr><td>Approximate concurrency (HyperLogLog)</td><td>Exact counts</td><td>Fresh-and-directional beats precise-and-late. ~12KB per window at 0.8% error; feeds autoscaler + counter.</td></tr>
+    <tr><td>Standard HLS (15–30s latency)</td><td>LL-HLS (seconds)</td><td>Segment cacheability vs glass-to-glass latency — pick per event. Cricket doesn't need sub-second.</td></tr>
+    <tr><td>Fixed ABR ladder, encode once</td><td>Per-user encoding</td><td>Constant encode cost regardless of audience size. 6 encodes serve 65M.</td></tr>
+    <tr><td>Autoscaler keyed on concurrency</td><td>Autoscaler keyed on CPU</td><td>Concurrency is a LEADING indicator (viewers arriving); CPU LAGS (servers already on fire). 90s head start.</td></tr>
+  </table>
+
+  <div class="panel">
+    <span class="label" style="color:var(--blue)">The subtle one: cacheable vs personal API split</span>
+    <p style="margin:0">Scorecard + match summary are <strong>identical for everyone</strong> → serve as JSON from the CDN domain with a 3–5s TTL (one origin refresh, millions served the cached copy; a 5s-stale scorecard is just TV). Per-user APIs — entitlement, personalization — go through the full gateway. Edge-offload applied to JSON, not just video. Volunteer this.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives — compact</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① Wicket vs reactive autoscaling</h3>
+    <p style="font-size:.9rem;margin:0">CPU-based reactive scaling takes ~90s to boot servers; the spike resolves in ~60s. Fix: cricket is scheduled → pre-warm hours before; ladder-provision per projected million-concurrent (~2M standing buffer); autoscaler keyed on concurrency (leading), not CPU (lagging).</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Origin shield</h3>
+    <p style="font-size:.9rem;margin:0">~200 edge locations miss on each brand-new segment simultaneously → without a fix, 200 origin hits every 2s. Shield = one shared cache between edges and origin: edge 1 fills it, edges 2–200 hit it. 65M viewers ⇒ single-digit origin reads per segment.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ Panic mode — designed degradation</h3>
+    <p style="font-size:.9rem;margin:0">Server signals overload → clients exponential backoff WITH jitter (without jitter, 65M devices retry in synchronized waves = self-DDoS). Shed tiers in order: recommendations → rich homepage → social. The play button is never on the list. Frame as design, not failure.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ Multi-CDN — the PhonePe story</h3>
+    <p style="font-size:.9rem;margin:0">In-house optimizer routes per user on health + cost + regional perf ("you, in Nagpur, on Jio — Cloudflare today"). Failover mid-match: real-time detection, connection-scoped retries, &lt;20s. This is literally your project — tell it as "I built this".</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Data model — three shapes</h3>
+    <p style="font-size:.9rem;margin:0"><span class="mono">entitlement</span>: Redis-cached, checked per playback start, <span class="mono">allowed_max_streams</span> enforces device limits. <span class="mono">playback_session</span>: fast store + rollups, never JOINed against 65M live rows transactionally. <span class="mono">concurrency_rollup</span>: append-only, approximate by design.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑥ Popularity tiers — how far a stream travels</h3>
+    <p style="font-size:.9rem;margin:0">HOT (the final) → pushed to all 200 edges BEFORE the match. MEDIUM (highlights) → ~50 edges, filled by demand. COLD (a 2-yr-old rerun) → origin only, fetched rarely. Distance traveled = popularity. Storage is dirt cheap; bandwidth is the expensive part — the question is never "store or not", it's "how close".</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — close every deep dive with one</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">CDN vendor degrades mid-final</span>
+      In-house optimizer detects via health telemetry → re-routes clients to healthy CDNs → retries scoped to connection-level failures only → <strong>&lt;20s recovery</strong>. The other two vendors absorb the shifted traffic — this is exactly why multi-CDN exists. [Tell the PhonePe story here.]
+    </div>
+    <div class="panel warn">
+      <span class="label">Origin / control-plane overload — panic mode</span>
+      Clients exponential backoff + jitter (no synchronized retry wave). Shed tiers: recommendations → rich homepage → social. Everything breaks except the play button. Say: "designed degradation, not failure."
+    </div>
+    <div class="panel warn">
+      <span class="label">Wicket 10× bigger than predicted</span>
+      The ~2M standing buffer + ladder-provisioned fleet absorbs the first hit; concurrency-keyed autoscaler (leading indicator) scales up within seconds, not 90s. If prediction is wrong, the buffer buys the boot time reactive would have needed.
+    </div>
+    <div class="panel warn">
+      <span class="label">Subscription ends mid-match</span>
+      Nothing harsh: entitlement is checked at session start + token refresh, not per segment (the CDN can't stop mid-download anyway). Paywall lands at the next URL expiry. Hard cut only for fraud (revocation list pushed to CDN). Product call: never ruin a match someone paid for.
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>How do you count 65M concurrent without melting a DB?</summary>
+    <div class="body">Heartbeat stream (every ~30s) → HyperLogLog per time window (<code>PFADD</code>/<code>PFCOUNT</code>): millions of distinct users in ~12KB at ~0.8% error. Nobody can eyeball 65,214,930 vs 65,190,000. The same number feeds the autoscaler — approximate-and-fresh beats exact-and-late for scaling decisions.</div>
+  </details>
+  <details>
+    <summary>One CDN degrades mid-final — walk me through exactly what happens.</summary>
+    <div class="body">Your PhonePe story: real-time failure detection on health telemetry → re-route new clients to healthy CDNs → in-flight retries scoped to connection-level failures ONLY (never mid-segment) → traffic fully shifted in &lt;20s. The key design choice: scoped retries — retrying everything would double the load on an already-stressed system.</div>
+  </details>
+  <details>
+    <summary>How do you load test for 65M?</summary>
+    <div class="body">Project Hulk — simulated user journeys at scale, ML-modeled spike shapes from historical matches. You can't rent 65M phones; you simulate the signature (session-start bursts + segment rivers) and test the fleet tiers ladder by ladder.</div>
+  </details>
+  <details>
+    <summary>Why not WebRTC?</summary>
+    <div class="body">WebRTC = a managed live connection per viewer: server CPU + memory per viewer, and CDNs can't serve it (it's not files). HLS = plain HTTPS file downloads; a viewer costs a cache hit. WebRTC's benefit — sub-second latency — is worthless for cricket where 20s behind the stadium is fine. Use it only for tiny interactive streams.</div>
+  </details>
+  <details>
+    <summary>A viewer joins mid-match — which manifest do they get?</summary>
+    <div class="body">The <b>live manifest</b>: one file per stream, rewritten in place every 2–6s, always ending at the newest segment — the file IS always-latest, no "which is latest" query. Player starts ~15–20s behind the live edge (starting AT the edge = buffering forever) and climbs toward live. First segments at low quality = a speed test, then climb. "Restart from the toss" = download from segment #1 — old segments still sit at the CDN, storage is trivial.</div>
+  </details>
+  <details>
+    <summary>Access token vs refresh token?</summary>
+    <div class="body">Access token = 15-min passport, sent on every request, verified by signature (no DB lookup). Refresh token = weeks-long renewal receipt, sent rarely, guarded. The frequently-exposed token is short-lived (small theft window); the long-lived one barely travels. JWT: <code>header.payload.signature</code> — payload readable by anyone, unforgeable by signature; <code>exp</code> inside the token is how staleness is known without asking anyone.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "Video never touches my servers — encode once, serve from CDN, adapt on device. Traffic is scheduled, so scaling is predictive: a 90s boot can't fight a 60s spike, so we ladder-provision per projected million-concurrent with a 2M standing buffer, keyed on concurrency not CPU. Multi-CDN for capacity and redundancy — failover in under 20 seconds, I built that layer. Degradation is designed: panic mode, jittered backoff, tier shedding — everything breaks except the play button. And concurrency is counted approximately, because approximate-and-fresh drives better decisions than exact-and-late."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — hotstar demo
+</footer>
+
+<script>
+(function () {
+  // ── wicket spike simulator ──
+  const cv = document.getElementById("wicket-canvas");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  const PAD = { l: 56, r: 16, t: 14, b: 30 };
+  const T_MAX = 40;           // sim minutes on x-axis
+  const BASE = 20;            // M concurrent
+  const BUFFER = 2;           // pre-warm buffer, M
+  const CLIMB = 0.5;          // +500K/min per wicket
+  const CLIMB_MINS = 6;       // each wicket climbs for 6 sim-minutes
+  const BOOT_LAG = 1.5;       // 90s server warm-up ≈ 1.5 sim-min
+  let mode = "prewarm", wickets = [], t = 0, rejected = 0, points = [];
+  let cdnDead = false, cdnShiftStart = 0;
+
+  function demandAt(tt) {
+    let d = BASE;
+    for (const w of wickets) {
+      const since = tt - w;
+      if (since > 0) d += CLIMB * Math.min(CLIMB_MINS, since);
+    }
+    return Math.min(d, 66);
+  }
+  function capacityAt(tt) {
+    let c = BASE + (mode === "prewarm" ? BUFFER : 0);
+    for (const w of wickets) {
+      if (mode === "prewarm") {
+        // predictive: capacity leads the event by 2 sim-min (pre-warmed hours before)
+        const since = tt - (w - 2);
+        if (since > 0) c += CLIMB * Math.min(CLIMB_MINS, since);
+      } else {
+        // reactive: CPU lags, pods boot 90s later, then ramp at half speed
+        const since = tt - (w + BOOT_LAG);
+        if (since > 0) c += (CLIMB * 0.6) * Math.min(CLIMB_MINS + 3, since);
+      }
+    }
+    return Math.min(c, 68);
+  }
+
+  function yMax() {
+    let m = BASE + BUFFER;
+    for (const w of wickets) m = Math.max(m, demandAt(w + CLIMB_MINS) + 2);
+    return Math.max(m, 24);
+  }
+  const X = tt => PAD.l + (tt / T_MAX) * (W - PAD.l - PAD.r);
+  const Y = (v, m) => H - PAD.b - ((v - BASE + 3) / (m - BASE + 3)) * (H - PAD.t - PAD.b);
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    const m = yMax();
+    // grid + labels
+    ctx.strokeStyle = "#21262d"; ctx.fillStyle = "#8b949e";
+    ctx.font = "10px monospace"; ctx.lineWidth = 1;
+    for (let v = 20; v <= m; v += 5) {
+      const y = Y(v, m);
+      ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(W - PAD.r, y); ctx.stroke();
+      ctx.fillText(v + "M", 8, y + 3);
+    }
+    for (let mm = 0; mm <= T_MAX; mm += 10) ctx.fillText(mm + "m", X(mm) - 8, H - 10);
+    // wicket markers
+    for (const w of wickets) {
+      ctx.fillStyle = "#f85149"; ctx.font = "12px monospace";
+      ctx.fillText("🏏", X(w) - 6, PAD.t + 12);
+    }
+    if (!points.length) return;
+    // outage fill (demand > capacity)
+    ctx.fillStyle = "rgba(248,81,73,.22)";
+    let started = false;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      if (p.d > p.c) {
+        if (!started) { ctx.beginPath(); ctx.moveTo(X(p.t), Y(p.c, m)); started = true; }
+      } else if (started) {
+        ctx.lineTo(X(p.t), Y(points[i - 1].d, m));
+        ctx.lineTo(X(points[i - 1].t), Y(points[i - 1].c, m));
+        ctx.closePath(); ctx.fill(); started = false;
+      }
+    }
+    if (started) {
+      const last = points[points.length - 1];
+      ctx.lineTo(X(last.t), Y(last.d, m)); ctx.lineTo(X(last.t), Y(last.c, m));
+      ctx.closePath(); ctx.fill();
+    }
+    // lines
+    function line(key, color) {
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+      points.forEach((p, i) => i ? ctx.lineTo(X(p.t), Y(p[key], m)) : ctx.moveTo(X(p.t), Y(p[key], m)));
+      ctx.stroke();
+    }
+    line("c", mode === "reactive" ? "#d29922" : "#3fb950");
+    line("d", "#58a6ff");
+    // legend
+    ctx.font = "10px monospace";
+    ctx.fillStyle = "#58a6ff"; ctx.fillText("— demand (viewers)", W - 240, PAD.t + 8);
+    ctx.fillStyle = mode === "reactive" ? "#d29922" : "#3fb950"; ctx.fillText("— capacity", W - 130, PAD.t + 8);
+  }
+
+  let last = null;
+  function frame(ts) {
+    if (!last) last = ts;
+    const dt = Math.min((ts - last) / 1000, 0.1);
+    last = ts;
+    if (t < T_MAX) {
+      t += dt * 1.2;                 // 1 real second = 1.2 sim minutes
+      const d = demandAt(t), c = capacityAt(t);
+      if (d > c) rejected += (d - c) * 1000000 * dt * 1.2 / 60;  // rejected starts/min
+      points.push({ t, d, c });
+      if (points.length > 900) points.shift();
+      document.getElementById("st-demand").textContent = d.toFixed(1) + "M";
+      document.getElementById("st-cap").textContent = c.toFixed(1) + "M";
+      document.getElementById("st-reject").textContent = Math.round(rejected).toLocaleString();
+      if (d > c + 0.05) {
+        document.getElementById("sim-readout").innerHTML =
+          '✗ <span class="bad">OUTAGE ZONE: ' + Math.round((d - c) * 1e6 / 1e6) + 'M viewers above capacity — session starts being rejected. Reactive fleet is still booting (~90s warm-up) while the spike (~60s) is already over.</span>';
+      }
+    }
+    if (cdnDead && cdnShiftStart && performance.now() - cdnShiftStart > 500) stepCdnShift();
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ── CDN strip ──
+  const shares = { a: 50, b: 30, c: 20 };
+  function renderCdn() {
+    const box = (id, v, dead) => {
+      const el = document.getElementById(id);
+      el.classList.toggle("dead", dead);
+      el.querySelector(".share i").style.width = v + "%";
+      el.querySelector(".pct").textContent = v.toFixed(0) + "% of traffic" + (dead ? " — FAILING" : "");
+      el.querySelector(".health").textContent = dead ? "✕ degraded" : "● healthy";
+    };
+    box("cdn-a", shares.a, cdnDead);
+    box("cdn-b", shares.b, false);
+    box("cdn-c", shares.c, false);
+  }
+  function stepCdnShift() {
+    // shift A's share to B and C over ~2s of real time (represents <20s recovery)
+    if (shares.a <= 0.4) {
+      shares.a = 0;
+      shares.b = shares.b / (shares.b + shares.c) * 100;
+      shares.c = 100 - shares.b;
+      renderCdn();
+      document.getElementById("sim-readout").innerHTML =
+        '✓ <span class="good">FAILOVER COMPLETE in 18.6s: CDN A\'s traffic shifted to B and C. Retries were scoped to connection-level failures only — viewers saw a stutter at most. This is the PhonePe multi-CDN story: detection → reroute → &lt;20s.</span>';
+      cdnShiftStart = 0;
+      return;
+    }
+    shares.a = Math.max(0, shares.a - 4);
+    const give = 4 * (shares.b + shares.c) / (100 - Math.max(shares.a, 0) - 0.0001);
+    shares.b += give * 0.6; shares.c += give * 0.4;
+    renderCdn();
+  }
+
+  document.getElementById("btn-wicket").onclick = () => {
+    if (t >= T_MAX) return;
+    wickets.push(t);
+    document.getElementById("sim-readout").innerHTML = mode === "reactive"
+      ? '🏏 <span class="bad">Wicket! +500K new viewers/min. Reactive autoscaler just noticed CPU climbing — pods boot in ~90s. Watch the red gap.</span>'
+      : '🏏 <span class="good">Wicket! +500K new viewers/min. Capacity was pre-warmed BEFORE the match — buffer absorbs it instantly.</span>';
+  };
+  document.getElementById("btn-cdnkill").onclick = () => {
+    if (cdnDead) return;
+    cdnDead = true; cdnShiftStart = performance.now();
+    renderCdn();
+    document.getElementById("sim-readout").innerHTML =
+      '💥 <span class="bad">CDN A degraded mid-final! In-house optimizer detected it via health telemetry — re-routing clients…</span>';
+  };
+  document.getElementById("btn-reset").onclick = () => {
+    wickets = []; t = 0; rejected = 0; points = [];
+    cdnDead = false; cdnShiftStart = 0;
+    shares.a = 50; shares.b = 30; shares.c = 20; renderCdn();
+    document.getElementById("sim-readout").textContent = "Reset. Match live at 20M concurrent.";
+  };
+  document.querySelectorAll("#mode-tabs button").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll("#mode-tabs button").forEach(x => x.classList.remove("on"));
+      b.classList.add("on");
+      mode = b.dataset.mode;
+      // replay: rebuild capacity line for existing points
+      points.forEach(p => p.c = capacityAt(p.t));
+      document.getElementById("sim-readout").innerHTML = mode === "reactive"
+        ? '<span class="bad">REACTIVE: capacity follows demand with a ~90s boot lag and ramps slower. Any wicket now opens an outage window.</span>'
+        : '<span class="good">PRE-WARMED: capacity LEADS demand (scheduled event, predicted spike). Outage zone should stay empty.</span>';
+    };
+  });
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WhatsApp / Chat: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">💬 WhatsApp / Chat</div>
+  <a class="notes" href="whatsapp-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Alice texts Bob "Lunch at 1?"<br>Once. In order. Even if Bob is offline.</h1>
+  <p>Sending a message is easy. The interview is about <b>retries without duplicates</b>, <b>order without trusting clocks</b>, and <b>phones that vanish</b>.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>dedupe + sequence numbers + offline queues</b></span><span class="pill">🧭 pairs with: notification · twitter</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Deliver every message exactly once, in order, to every device, even if it was offline for days."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="💬">1:1 messages</li><li data-i="👥">Groups (up to ~1000)</li><li data-i="✓">Sent / delivered / read ticks</li><li data-i="📵">Offline delivery + push</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="🛡️"><b>No duplicates, no loss</b></li><li data-i="🔢"><b>Same order</b> on every device</li><li data-i="⚡">&lt; 200ms when both online</li><li data-i="🔌">Hundreds of millions of open connections</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="📞">Voice / video calls</li><li data-i="🖼️">Media upload (it's a blob store + link)</li><li data-i="🔐">E2E crypto details (server sees ciphertext; design unchanged)</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Does the server keep history forever?</div><div class="b"><b>No.</b> The server is a delivery machine, not an archive. Messages live on devices; the server keeps them until delivered (+ a short window).</div></div></div>
+    <div class="flip"><div><div class="f">Multiple devices per user?</div><div class="b">Yes: phone + laptop. Each device gets its own queue and its own "delivered" ack.</div></div></div>
+    <div class="flip"><div><div class="f">How big can a group get?</div><div class="b">~1000. That caps fan-out, so no celebrity problem like Twitter.</div></div></div>
+    <div class="flip"><div><div class="f">How fresh must "online / last seen" be?</div><div class="b">Minutes stale is fine. Presence is soft state.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: connections, not messages</h2>
+  <p class="sub">Drag the sliders. Messages are many but tiny. The red cards are what size the fleet.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    <b>~600M phones holding an open socket</b> at once. That decides the gateway fleet, routing and heartbeats. A million tiny writes a second is a solved problem for a partitioned KV store.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Writes are append-only and reads are "give me conversation X after seq N". No joins. That picks a wide-column KV store. Four Cassandra tables (log, dedupe, inbox, read state) and two Redis keys (routing, sequence).</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/whatsapp.html" title="whatsapp architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/whatsapp.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one message, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two messages, one conversation</h2>
+  <p class="sub">Step through tick by tick and watch the row. Same race every time; only the approach changes.</p>
+  <span class="k">Race 1: Alice and Bob send at the same instant (who is seq 42?)</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: the same message retried, landing on two servers</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🔑</span><b>client_msg_id per message</b>, reused on every retry. Dedupe on (sender, client_msg_id).</div>
+    <div><span>🔢</span><b>Server assigns seq</b> per conversation. Never trust phone clocks.</div>
+    <div><span>📬</span><b>Per-device inbox</b> + high-water mark. Delivery = send everything above the mark.</div>
+    <div><span>🔌</span><b>Gateways are plumbing</b>. A Redis registry says which box holds each socket.</div>
+    <div><span>📵</span><b>Offline → silent push</b> wakes the app, which reconnects and drains.</div>
+    <div><span>✓✓</span><b>Receipts are "up to seq N"</b>: monotonic, safe to repeat, no dedupe needed.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"The server is a delivery machine, not an archive. An ordered per-conversation log with server-assigned sequence numbers, and per-device inboxes with high-water marks. At-least-once transport plus dedupe at the write point gives effectively-once, the same SETNX pattern I run at PhonePe for payment retries. Gateways are stateless plumbing; offline phones get a push and drain on reconnect."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "dau", label: "Daily active users", min: 100e6, max: 2.5e9, step: 100e6, value: 2e9, fmt },
+    { id: "per", label: "Messages sent per user / day", min: 10, max: 100, step: 5, value: 50 },
+    { id: "peak", label: "Peak multiplier (New Year, Diwali)", min: 2, max: 10, step: 1, value: 3, fmt: x => x + "×" },
+    { id: "online", label: "Share online at peak", min: 10, max: 60, step: 5, value: 30, fmt: x => x + "%" },
+    { id: "box", label: "Sockets per gateway box", min: 100e3, max: 2e6, step: 100e3, value: 1e6, fmt },
+    { id: "size", label: "Bytes per message (ciphertext + meta)", min: 100, max: 1000, step: 50, value: 300, fmt: x => x + " B" },
+  ],
+  compute: v => {
+    const day = v.dau * v.per, avg = day / 86400, peak = avg * v.peak, conns = v.dau * v.online / 100;
+    return [
+      { v: fmt(day), l: "messages / day" },
+      { v: fmt(avg) + "/s", l: "avg writes" },
+      { v: fmt(peak) + "/s", l: "peak writes", h: "partition by conv_id; tiny appends", pct: peak / 1e5, hot: peak > 2e6 },
+      { v: fmt(conns), l: "open sockets at peak", h: conns > 100e6 ? "🔥 this sizes the fleet, not messages" : "manageable", pct: conns / 1e7, hot: conns > 100e6 },
+      { v: fmt(conns / v.box), l: "gateway boxes", h: "+ a registry to find the right one", hot: conns / v.box > 300 },
+      { v: bytes(day * v.size), l: "storage / day", h: "kept until delivered + 30 days, not forever" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Cassandra / ScyllaDB", verdict: "yes", tag: "PICK", why: "Append-heavy, key-based reads <code>(conv_id, seq)</code>, no joins, scales by adding nodes. <code>IF NOT EXISTS</code> (LWT) covers the one place we need a check." },
+    { name: "DynamoDB / HBase", verdict: "side", tag: "ALSO OK", why: "Same shape: partition key + sort key. Pick what your team runs." },
+    { name: "PostgreSQL", verdict: "no", tag: "NOT AT THIS SCALE", why: "Works fine for a startup chat app. Say so. At a million writes a second you'd hand-shard it into a worse Cassandra." },
+    { name: "Redis", verdict: "side", tag: "ROUTING + SEQ", why: "<code>route:{device}</code> → which gateway holds the socket. <code>INCR seq:{conv}</code> hands out order. Presence with TTL." },
+    { name: "Kafka", verdict: "side", tag: "OPTIONAL", why: "Can carry fan-out jobs for big groups. Not needed for the 1:1 path." },
+  ],
+  tables: [
+    { name: "messages", store: "Cassandra", short: "the conversation log", purpose: "Every message in a conversation, ordered by the server's seq. Partition = one conversation, so a chat's messages sit together.",
+      cols: [["conv_id", "UUID", "partition key", "PK"], ["seq", "BIGINT", "clustering key, assigned by server", "PK"], ["sender_id", "BIGINT", ""], ["client_msg_id", "UUID", "from the phone"], ["body", "BLOB", "ciphertext (E2E)"], ["sent_at", "TIMESTAMP", "display only, never for order"]],
+      rows: [["conv_id", "seq", "sender", "body"], ["conv_ab", "41", "bob", "🔒…"], ["conv_ab", "42", "alice", "🔒 Lunch at 1?"]],
+      note: "TTL ~30 days after delivery. Huge groups get bucketed partitions <code>(conv_id, month)</code> so a partition never grows forever." },
+    { name: "msg_dedup", store: "Cassandra", short: "\"have I seen this retry?\"", purpose: "Maps (sender, client_msg_id) to the seq it got. Written with <code>INSERT … IF NOT EXISTS</code>, so a retry finds the old seq instead of making a new message.",
+      cols: [["sender_id", "BIGINT", "", "PK"], ["client_msg_id", "UUID", "", "PK"], ["conv_id", "UUID", ""], ["seq", "BIGINT", "returned to retries"]],
+      rows: [["sender", "client_msg_id", "seq"], ["alice", "m_c41a", "42"]],
+      note: "TTL 7 days: longer than any phone keeps retrying. The same idea as SETNX + TTL with a body fingerprint for payment retries at PhonePe." },
+    { name: "inbox", store: "Cassandra", short: "what each device still needs", purpose: "One queue per device. A message goes in on send and is removed when that device acks. Bob's phone and laptop drain separately.",
+      cols: [["device_id", "TEXT", "bob:phone", "PK"], ["conv_id", "UUID", "", "PK"], ["seq", "BIGINT", "", "PK"]],
+      rows: [["device_id", "conv_id", "seq"], ["bob:phone", "conv_ab", "42"], ["bob:laptop", "conv_ab", "42"]],
+      note: "Deletes create tombstones; trim by range (<code>seq ≤ acked</code>) not one by one. Groups: one inbox row per member device (bounded at ~1000)." },
+    { name: "read_state", store: "Cassandra", short: "the ✓✓ marks", purpose: "\"User X has read conversation C up to seq N.\" One row per member, not per message.",
+      cols: [["conv_id", "UUID", "", "PK"], ["user_id", "BIGINT", "", "PK"], ["delivered_upto", "BIGINT", "grey ✓✓"], ["read_upto", "BIGINT", "blue ✓✓"]],
+      rows: [["conv_id", "user", "delivered", "read"], ["conv_ab", "bob", "42", "42"]],
+      note: "Only ever moves up: <code>max(old, new)</code>. Repeats are harmless, so receipts need no dedupe." },
+    { name: "route:{device}", store: "Redis", short: "where is the socket?", purpose: "Which gateway box holds this device's open connection. Written on connect, refreshed by heartbeat, expires when the phone goes quiet.",
+      cols: [["key", "route:bob:phone", ""], ["value", "gw-B-17", ""], ["TTL", "5 min", "refreshed by heartbeats"]],
+      note: "No key = offline → send a push instead." },
+    { name: "seq:{conv}", store: "Redis", short: "next number in line", purpose: "<code>INCR seq:conv_ab</code> gives each message the next seq. One atomic counter per conversation decides order.",
+      cols: [["key", "seq:conv_ab", ""], ["value", "42", "last handed out"]],
+      note: "If Redis loses it, rebuild from <code>max(seq)</code> in <code>messages</code> before handing out more. Gaps in seq are fine; duplicates are not." },
+  ],
+});
+
+/* ───── journey ───── */
+const A = "📱 Alice's phone", C = "🗄️ Cassandra", R = "⚡ Redis", I = "📬 Inbox", BP = "📱 Bob's phone";
+SD.journey(document.getElementById("journey"), {
+  key: "whatsapp",
+  hops: [
+    { id: "alice", icon: "📱", name: "Alice's phone", sub: "makes msg id", type: "client", about: {
+        what: "Creates <code>client_msg_id</code> when Alice hits send and keeps the message locally until the server acks. Retries reuse the same id.",
+        why: "The phone can't tell \"server never got it\" from \"the ack got lost\". So it retries, and the id lets the server spot repeats.",
+        fails: "No network: the message waits on the phone with a 🕓 and goes out when the network returns.",
+        analogy: "Numbering your letters so the receiver can tell a resend from a new letter." } },
+    { id: "gwA", icon: "🔌", name: "Gateway A", sub: "Alice's socket", type: "service", about: {
+        what: "Holds Alice's open websocket. Passes frames to the Message Service and pushes acks back.",
+        why: "Phones can't be called; they must keep a connection open. ~1M sockets per box.",
+        fails: "Box dies or a frame is lost: the phone reconnects to any other gateway and resends. No message lives only in a gateway.",
+        analogy: "A phone line operator. If one drops your call, you dial again and get another." } },
+    { id: "msg", icon: "⚙️", name: "Message Svc", sub: "dedupe · seq", type: "service", about: {
+        what: "Checks (sender, client_msg_id) for repeats, gets the next <b>seq</b> for the conversation, writes the log, fills inboxes.",
+        why: "One place decides order and catches repeats, so every device sees the same thing.",
+        fails: "Stateless pods. Crash before the write = nothing saved; the phone retries. Crash after = the retry finds the dedupe row.",
+        analogy: "The sorting desk that stamps each letter with the next number in the folder." } },
+    { id: "log", icon: "🗄️", name: "Message log", sub: "Cassandra", type: "db", about: {
+        what: "<code>messages(conv_id, seq)</code> + <code>msg_dedup</code>. Replicated 3 ways.",
+        why: "Once it's here, the message can't be lost. Everything after (inbox, push) can be retried from it.",
+        fails: "One replica down: QUORUM (2 of 3) still succeeds, and the replica catches up later.",
+        analogy: "A folder per conversation, with three photocopies in three rooms." } },
+    { id: "inbox", icon: "📬", name: "Device inbox", sub: "per device", type: "queue", about: {
+        what: "A list per device of messages it hasn't acked yet. Bob's phone and laptop each have one.",
+        why: "Devices go offline at different times. Each needs its own \"what's left\" list.",
+        fails: "Inbox write fails: retry from the log. On reconnect the phone can also ask \"everything after seq 41\".",
+        analogy: "A pigeonhole per desk. Mail waits there until you pick it up." } },
+    { id: "reg", icon: "⚡", name: "Session registry", sub: "Redis", type: "cache", about: {
+        what: "<code>route:bob:phone → gw-B-17</code>. Tells the Message Service which gateway holds Bob's socket.",
+        why: "With hundreds of gateways, you need a lookup instead of asking all of them.",
+        fails: "Stale entry: the push finds no socket and we look again. Missing entry: treat as offline and push.",
+        analogy: "A hotel front desk: \"Bob is in room 17.\" If he changed rooms, ask again." } },
+    { id: "gwB", icon: "🔌", name: "Gateway B", sub: "Bob's socket", type: "service", about: {
+        what: "Holds Bob's websocket. Pushes the message down and passes Bob's acks back.",
+        why: "Same fleet as Gateway A; just the box that happens to hold Bob.",
+        fails: "Box dies: Bob reconnects elsewhere, says \"I have up to 41\", gets 42 from his inbox.",
+        analogy: "The other phone operator, on Bob's end." } },
+    { id: "push", icon: "📵", name: "Push (FCM/APNs)", sub: "wake the app", type: "special", about: {
+        what: "When Bob has no socket, send a silent push. It wakes the app, which connects and drains its inbox.",
+        why: "Phones kill idle apps to save battery. Push is the only way in.",
+        fails: "Phone off: FCM holds or drops the push. The inbox keeps the message up to 30 days; Bob gets it on next connect.",
+        analogy: "A doorbell. It doesn't deliver the parcel; it gets you to the door." } },
+    { id: "bob", icon: "📱", name: "Bob's phone", sub: "dedupe · ack", type: "client", about: {
+        what: "Stores messages, sorts by seq, drops anything at or below its high-water mark, acks \"up to N\", and later \"read up to N\".",
+        why: "The last defense against duplicates is on the device. The high-water mark makes resends harmless.",
+        fails: "Ack lost: the server resends, the phone drops the copy and acks again.",
+        analogy: "Ticking off numbered letters. A second copy of #42 goes straight in the bin." } },
+  ],
+  initial: {
+    [A + " › bubble"]: "empty",
+    [R + " › seq:conv_ab"]: "41",
+    [C + " › msg_dedup(alice, m_c41a)"]: "none",
+    [C + " › messages conv_ab"]: "up to seq 41",
+    [I + " › bob:phone"]: "empty",
+    [R + " › route:bob:phone"]: "gw-B-17",
+    [BP + " › high-water mark"]: "41",
+    [BP + " › screen"]: "old chat",
+    [C + " › read_state bob"]: "read up to 41",
+  },
+  happy: [
+    /*0*/ { hop: "alice", text: "Alice types <b>\"Lunch at 1?\"</b>. The app makes <code>client_msg_id = m_c41a</code> and saves it locally.", set: { [A + " › bubble"]: "🕓 sending" } },
+    /*1*/ { hop: "gwA", text: "The frame goes up Alice's open websocket to Gateway A." },
+    /*2*/ { hop: "msg", text: "<code>INSERT msg_dedup(alice, m_c41a) IF NOT EXISTS</code> → applied (new). <code>INCR seq:conv_ab</code> → <b>42</b>.", set: { [C + " › msg_dedup(alice, m_c41a)"]: "→ seq 42", [R + " › seq:conv_ab"]: "42" } },
+    /*3*/ { hop: "log", text: "Write <code>messages(conv_ab, 42)</code> at QUORUM. Now it can't be lost.", set: { [C + " › messages conv_ab"]: "up to seq 42" } },
+    /*4*/ { hop: "alice", text: "Ack back through Gateway A: <b>✓ sent</b>. The phone can forget its local retry.", set: { [A + " › bubble"]: "✓ sent" } },
+    /*5*/ { hop: "inbox", text: "Add seq 42 to <code>inbox(bob:phone)</code>.", set: { [I + " › bob:phone"]: "[42]" } },
+    /*6*/ { hop: "reg", text: "Look up <code>route:bob:phone</code> → <b>gw-B-17</b>. Bob is online." },
+    /*7*/ { hop: "gwB", text: "Gateway B pushes message 42 down Bob's socket." },
+    /*8*/ { hop: "bob", text: "Bob's phone: 42 &gt; mark 41, so it's new. Shows it and acks <b>\"delivered up to 42\"</b>.", set: { [BP + " › screen"]: "Lunch at 1?", [BP + " › high-water mark"]: "42" } },
+    /*9*/ { hop: "inbox", text: "Ack trims Bob's inbox up to 42.", set: { [I + " › bob:phone"]: "empty" } },
+    /*10*/{ hop: "alice", text: "Delivery receipt routed back to Alice: <b>✓✓ grey</b>.", set: { [A + " › bubble"]: "✓✓ delivered" } },
+    /*11*/{ hop: "bob", text: "Bob opens the chat. Phone sends <b>\"read up to 42\"</b>.", set: { [C + " › read_state bob"]: "read up to 42" } },
+    /*12*/{ hop: "alice", text: "Alice sees <b>✓✓ blue</b>. One message, stored once, shown once, about 150ms end to end.", set: { [A + " › bubble"]: "✓✓ read" } },
+  ],
+  failures: [
+    { id: "aliceoffline", hop: "alice", title: "Alice has no network", at: 0, resume: 1, steps: [
+      { hop: "alice", kind: "bad", text: "Alice is in the metro. No network. The message is saved on the phone with id m_c41a.", set: { "down:alice": true, [A + " › bubble"]: "🕓 queued on phone" } },
+      { hop: "alice", kind: "retry", text: "The app retries on every reconnect, always with the <b>same m_c41a</b>." },
+      { hop: "alice", kind: "fix", text: "Network back. It sends ↓", set: { "down:alice": false, [A + " › bubble"]: "🕓 sending" } },
+    ]},
+    { id: "lostack", hop: "gwA", title: "Ack lost on the way back", at: 4, resume: 4, steps: [
+      { hop: "gwA", kind: "bad", text: "Message 42 is saved, but the <b>ack never reaches Alice</b> (train enters a tunnel). Her phone still shows 🕓." },
+      { hop: "alice", kind: "retry", text: "After 5s the phone resends with the <b>same m_c41a</b>. It can't know the first one landed." },
+      { hop: "msg", kind: "fix", text: "<code>INSERT msg_dedup … IF NOT EXISTS</code> → <b>not applied</b>, existing seq 42. No new seq, no new row. Just ack again ↓" },
+    ]},
+    { id: "msgcrash", hop: "msg", title: "Message Svc crashes", at: 2, resume: 3, steps: [
+      { hop: "msg", kind: "bad", text: "The pod crashes before writing anything. Nothing saved.", set: { "down:msg": true } },
+      { hop: "alice", kind: "retry", text: "No ack in 5s. Phone resends m_c41a; it lands on another pod." },
+      { hop: "msg", kind: "fix", text: "Dedupe row is new → applied. <code>INCR</code> → 42.", set: { "down:msg": false, [C + " › msg_dedup(alice, m_c41a)"]: "→ seq 42", [R + " › seq:conv_ab"]: "42" } },
+      { hop: "msg", kind: "info", text: "If it had crashed <b>after</b> the dedupe row, the retry would find seq 42 and finish the write. A burnt seq number just leaves a harmless gap." },
+    ]},
+    { id: "replica", hop: "log", title: "A Cassandra replica is down", at: 3, resume: 4, steps: [
+      { hop: "log", kind: "bad", text: "One of the 3 replicas for conv_ab is down.", set: { "down:log": true } },
+      { hop: "log", kind: "fix", text: "Write at <b>QUORUM</b>: 2 of 3 ack, so it succeeds.", set: { [C + " › messages conv_ab"]: "up to seq 42" } },
+      { hop: "log", kind: "fix", text: "Replica comes back; hinted handoff and repair copy seq 42 over.", set: { "down:log": false } },
+    ]},
+    { id: "inboxdown", hop: "inbox", title: "Inbox write fails", at: 5, resume: 6, steps: [
+      { hop: "inbox", kind: "bad", text: "The inbox write times out.", set: { "down:inbox": true } },
+      { hop: "log", kind: "info", text: "Fine: message 42 is already safe in the log, and Alice already has ✓." },
+      { hop: "msg", kind: "retry", text: "Retry the inbox write with backoff. Adding 42 twice is the same row, so retries are safe." },
+      { hop: "inbox", kind: "fix", text: "Written.", set: { "down:inbox": false, [I + " › bob:phone"]: "[42]" } },
+    ]},
+    { id: "stale", hop: "reg", title: "Registry points to the wrong box", at: 6, resume: 7, steps: [
+      { hop: "reg", kind: "bad", text: "Registry says <b>gw-B-17</b>, but Bob just switched Wi-Fi to 4G and reconnected to <b>gw-B-03</b>." },
+      { hop: "gwB", kind: "retry", text: "gw-B-17: \"no socket for bob:phone\"." },
+      { hop: "reg", kind: "fix", text: "Look up again: Bob's reconnect already wrote <b>gw-B-03</b>. Message stays in the inbox the whole time.", set: { [R + " › route:bob:phone"]: "gw-B-03" } },
+    ]},
+    { id: "gwbcrash", hop: "gwB", title: "Bob's gateway crashes", at: 7, resume: 8, steps: [
+      { hop: "gwB", kind: "bad", text: "gw-B-17 dies with ~1M sockets on it, Bob's included.", set: { "down:gwB": true } },
+      { hop: "bob", kind: "retry", text: "Bob's phone reconnects with backoff + jitter (so 1M phones don't stampede) and lands on gw-B-03." },
+      { hop: "reg", kind: "fix", text: "Connect writes the new route.", set: { [R + " › route:bob:phone"]: "gw-B-03" } },
+      { hop: "gwB", kind: "fix", text: "Phone says \"I have up to 41\". gw-B-03 sends everything in the inbox above that: 42.", set: { "down:gwB": false } },
+    ]},
+    { id: "bobpush", hop: "push", title: "Bob is offline", at: 6, resume: 7, steps: [
+      { hop: "reg", kind: "bad", text: "No heartbeat for 5 min, so the route expired. <b>Bob has no socket.</b>", set: { [R + " › route:bob:phone"]: "none (offline)" } },
+      { hop: "push", kind: "fix", text: "Send a <b>silent push</b> via FCM. No message text in it (E2E); it just says \"wake up\"." },
+      { hop: "bob", kind: "retry", text: "The app wakes and connects to gw-B-03." },
+      { hop: "reg", kind: "fix", text: "Route written. Deliver ↓", set: { [R + " › route:bob:phone"]: "gw-B-03" } },
+    ]},
+    { id: "phoneoff", hop: "push", title: "Bob's phone off for 3 days", at: 6, resume: 7, steps: [
+      { hop: "push", kind: "bad", text: "Bob's phone is switched off. The push goes nowhere.", set: { "down:bob": true, [R + " › route:bob:phone"]: "none (offline)" } },
+      { hop: "inbox", kind: "info", text: "Message 42 waits in <code>inbox(bob:phone)</code>, up to 30 days. Alice sees only ✓." },
+      { hop: "push", kind: "retry", text: "FCM keeps the latest push (collapse key) and retries until it expires." },
+      { hop: "bob", kind: "fix", text: "3 days later Bob turns the phone on. It connects and drains everything above 41 ↓", set: { "down:bob": false, [R + " › route:bob:phone"]: "gw-B-03" } },
+    ]},
+    { id: "dupdeliver", hop: "bob", title: "Bob's ack is lost", at: 8, resume: 9, steps: [
+      { hop: "bob", kind: "bad", text: "Bob's phone shows 42 and acks, but the <b>ack is lost</b>. The inbox still has 42.", set: { [BP + " › screen"]: "Lunch at 1?", [BP + " › high-water mark"]: "42" } },
+      { hop: "gwB", kind: "retry", text: "No ack in 10s. Gateway resends 42." },
+      { hop: "bob", kind: "fix", text: "42 ≤ mark 42 → <b>drop the copy</b>, ack again. Bob sees it once." },
+    ]},
+    { id: "readlost", hop: "bob", title: "Read receipt lost", at: 11, resume: 12, steps: [
+      { hop: "bob", kind: "bad", text: "Bob reads it, then his battery dies before \"read up to 42\" is sent. Alice's ticks stay grey.", set: { "down:bob": true } },
+      { hop: "bob", kind: "retry", text: "On next connect, the phone resends <b>\"read up to 42\"</b>. Sending it twice is fine." },
+      { hop: "log", kind: "fix", text: "<code>read_upto = max(41, 42)</code>. It only goes up, so no dedupe needed.", set: { "down:bob": false, [C + " › read_state bob"]: "read up to 42" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Alice sends <b>\"Lunch at 1?\"</b> and Bob sends <b>\"Free today?\"</b> at the same instant, on two different servers. Both must see the <b>same order</b>.",
+  lanes: { a: "⚙️ Server 1: Alice's msg", b: "⚙️ Server 2: Bob's msg" },
+  row: "conversation conv_ab", initial: { last_seq: "41", "seq 42": "empty", "seq 43": "empty" },
+  strategies: [
+    { name: "Phone timestamps", tag: "bad", steps: [
+      { lane: "a", text: "Alice's phone says 13:00:05", set: { "seq 42": "Alice @13:00:05" } },
+      { lane: "b", kind: "bad", text: "Bob's phone clock is 4s fast: says 13:00:08 but was sent first", set: { "seq 43": "Bob @13:00:08" } },
+      { lane: "a", kind: "bad", text: "Alice's laptop sorts differently from Bob's phone" },
+    ], verdict: "💥 Phone clocks lie. Each device can show a different order. Use timestamps for display only." },
+    { name: "Read max seq, then write +1", tag: "bad", steps: [
+      { lane: "a", text: "Read last seq → 41" },
+      { lane: "b", text: "Read last seq → 41" },
+      { lane: "a", text: "Write seq 42", set: { last_seq: "42", "seq 42": "Alice" } },
+      { lane: "b", kind: "bad", text: "Write seq 42 → <b>overwrites Alice</b>", set: { "seq 42": "Bob 😱" } },
+    ], verdict: "💥 Cassandra writes are upserts. Same key = last write wins, and Alice's message silently disappears." },
+    { name: "Conditional insert (LWT)", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>INSERT seq 42 IF NOT EXISTS</code> → applied", set: { last_seq: "42", "seq 42": "Alice" } },
+      { lane: "b", kind: "bad", text: "<code>INSERT seq 42 IF NOT EXISTS</code> → not applied" },
+      { lane: "b", kind: "retry", text: "Try 43 → applied", set: { last_seq: "43", "seq 43": "Bob" } },
+    ], verdict: "✅ Correct, nothing lost. But LWT is a Paxos round (~4× a normal write) and busy groups retry a lot." },
+    { name: "One counter: INCR seq:conv", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>INCR seq:conv_ab</code> → 42", set: { last_seq: "42" } },
+      { lane: "b", kind: "ok", text: "<code>INCR seq:conv_ab</code> → 43", set: { last_seq: "43" } },
+      { lane: "a", kind: "ok", text: "Write seq 42", set: { "seq 42": "Alice" } },
+      { lane: "b", kind: "ok", text: "Write seq 43", set: { "seq 43": "Bob" } },
+    ], verdict: "🏆 One atomic counter per conversation hands out unique numbers in µs. Every device sorts by seq, so everyone sees the same order. (Alt: route each conv_id to one Kafka partition, a single writer.)" },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Alice's ack got lost, so her phone resends <b>the same message (m_c41a)</b>. The original and the retry reach two servers at once.",
+  lanes: { a: "⚙️ Server 1: m_c41a", b: "⚙️ Server 2: m_c41a retry" },
+  row: "conv_ab messages from m_c41a", initial: { rows: "0", "Bob sees": "0×", owner: null },
+  strategies: [
+    { name: "No dedupe", tag: "bad", steps: [
+      { lane: "a", text: "New seq 42, write", set: { rows: "1", "Bob sees": "1×" } },
+      { lane: "b", kind: "bad", text: "New seq 43, write", set: { rows: "2", "Bob sees": "2× 😱" } },
+    ], verdict: "💥 Bob gets \"Lunch at 1?\" twice. On bad networks phones retry a lot, so this is common." },
+    { name: "Redis SET NX", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET dd:alice:m_c41a NX EX 3600</code> → OK", set: { owner: "Server 1" } },
+      { lane: "b", kind: "ok", text: "SET NX → nil → wait, return Server 1's seq" },
+      { lane: "a", kind: "ok", text: "seq 42, write", set: { rows: "1", "Bob sees": "1×" } },
+    ], verdict: "✅ Fast. But a Redis failover can drop the key, and phones can retry hours later. Good, not the guarantee." },
+    { name: "Dedupe row IF NOT EXISTS + phone dedupe", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>INSERT msg_dedup(alice, m_c41a) IF NOT EXISTS</code> → applied", set: { owner: "Server 1" } },
+      { lane: "b", kind: "ok", text: "Same → <b>not applied</b>, returns seq 42" },
+      { lane: "a", kind: "ok", text: "seq 42, write", set: { rows: "1", "Bob sees": "1×" } },
+      { lane: "b", kind: "ok", text: "Ack Alice with seq 42. Bob's phone also drops anything ≤ its mark." },
+    ], verdict: "🏆 Durable dedupe at the write point (7-day TTL) + device dedupe by seq. At-least-once transport, effectively-once result." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🔢 Ordering", bad: "Sort by phone timestamps. <b>Clocks lie</b>; devices disagree.", good: "Server timestamp. Two servers still tie or drift.", great: "<b>Server-assigned seq per conversation</b> (INCR or single writer per partition). Devices sort by seq." },
+  { name: "🛡️ Exactly once", bad: "Hope the network is fine. Retries <b>duplicate</b>, no retries <b>lose</b>.", good: "Server dedupe in Redis.", great: "<b>client_msg_id</b> + durable dedupe row + device high-water mark. At-least-once, effectively-once." },
+  { name: "📵 Offline users", bad: "Drop the message if Bob is offline.", good: "Store it; Bob polls every minute. Battery dies.", great: "<b>Per-device inbox</b> + silent push. Reconnect sends \"I have up to N\" and drains the rest." },
+  { name: "🔌 Millions of sockets", bad: "Message server holds sockets too. Deploys drop <b>everyone</b>.", good: "Separate gateways, broadcast to all to find Bob.", great: "<b>Stateless gateways + Redis route registry</b>; heartbeats piggyback on frames; jittered reconnects." },
+  { name: "👥 Groups", bad: "Store a copy of each message per member.", good: "One copy in the log, fan out inbox pointers on write.", great: "One log copy, <b>inbox pointer per member device</b> (≤ ~1000, bounded). Receipts as one read_state per member." },
+  { name: "✓✓ Receipts", bad: "One receipt row per message per member. A <b>receipt storm</b> in groups.", good: "Batch receipts.", great: "<b>\"Up to seq N\"</b> per member: monotonic, idempotent, one row." },
+]);
+</script>
+</body>
+</html>

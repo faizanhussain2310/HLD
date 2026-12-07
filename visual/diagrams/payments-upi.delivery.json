@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "d990d11d-aacc-4a8d-8680-d2e0b1cd4575",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-payments-upi-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/payments-upi.html",
+  "specification": {
+    "sha256": "39f57a67c5616146369f3cef130f81967823fbb5d681ecbee36ea7d44f827f5d",
+    "bytes": 6476
+  },
+  "artifact": {
+    "sha256": "087f27df5ed639b4e948bc344b23577ebdc47ccac7cdd0f347924b448fbca375",
+    "bytes": 830578
+  }
+}

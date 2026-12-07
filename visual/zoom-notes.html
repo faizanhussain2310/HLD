@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design Zoom — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+  .stat.c5 .n { color: var(--cyan); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  /* ── architecture diagram ── */
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 190px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.special { border-color: var(--pink); }
+  .node.special .tag { background: rgba(247,120,186,.15); color: var(--pink); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  /* ── topology simulator ── */
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .mode-tabs { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .mode-tabs button { background: transparent; border: none; color: var(--muted); padding: 8px 14px; cursor: pointer; font-size: .76rem; font-family: monospace; }
+  .mode-tabs button.on { background: var(--panel2); color: var(--blue); }
+
+  .slider-row { display: flex; align-items: center; gap: 12px; margin: 6px 0; font-family: monospace; font-size: .8rem; }
+  .slider-row input[type="range"] { flex: 1; accent-color: #58a6ff; height: 4px; }
+
+  .sim-stage { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; position: relative; height: 320px; transition: border-color .3s; }
+  .sim-stage canvas { width: 100%; height: 100%; display: block; }
+  .sim-stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 12px; font-family: monospace; font-size: .78rem; }
+  .sim-stats b { font-size: 1rem; }
+  .sim-readout { margin-top: 10px; font-family: monospace; font-size: .78rem; color: var(--muted); min-height: 20px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#est">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#topo">4 · Topology Calculator</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design Zoom</h1>
+  <p class="lead">Everything else is request-response or async — Zoom is <strong>continuous bidirectional low-latency streams between N participants</strong>, a fundamentally different shape. The round is won by deriving Mesh vs SFU vs MCU live, and by the control/media plane split: your Hotstar instinct, inverted — tiny control plane, enormous data plane.</p>
+  <div class="hero-badges">
+    <span class="badge">45-min round</span>
+    <span class="badge">Core skill tested: <b>media topology choice + latency budget</b></span>
+    <span class="badge">Difficulty: <b>senior realtime staple</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — the numbers define the design</h2>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>Create/schedule meeting, join via link</li>
+        <li>N-party (say up to 50) audio + video</li>
+        <li>Screen share, mute</li>
+        <li>v2: recording, in-meeting chat, waiting rooms, breakout rooms, transcription</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Broadcast/streaming → that's the Hotstar design (HLS + CDN), not this one</li>
+        <li>E2E encryption for all meeting types → v2 probe, know the shape</li>
+        <li>Chat persistence → WhatsApp-lite, a separate small design</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">The 150ms budget — state this early, it changes every instinct</span>
+    <ul style="margin:0">
+      <li><strong>Audio end-to-end &lt; 150ms.</strong> Beyond ~300ms humans talk over each other — "satellite delay". Conversational turn-taking is the product.</li>
+      <li><strong>Video and audio have different sensitivity, different treatment</strong> — SAY THIS: a dropped video frame is invisible; a dropped audio word is not. Audio gets priority, video gets dropped first.</li>
+      <li><strong>Meeting state must be coherent</strong> (who's in, who's talking) but media itself is fire-and-forget: UDP, no retransmit — late = lost, never replayed.</li>
+      <li><strong>Scale unit = concurrent participants</strong> (1M meetings × ~4 people), not QPS. Most meetings are 2–10 people.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="est" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — the SFU math is the argument</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">1M</div><div class="d">concurrent meetings × ~4 participants = 4M concurrent streams</div></div>
+    <div class="stat c3"><div class="n">64Kbps</div><div class="d">voice · 1–2.5Mbps adaptive video</div></div>
+    <div class="stat c4"><div class="n">150ms</div><div class="d">conversational audio budget — no retransmit slack exists</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c2"><div class="n">~12</div><div class="d">stream-relays for a 4-person SFU meeting (3 uplinks in, 3×3 downlinks out)</div></div>
+    <div class="stat c4"><div class="n">2,450</div><div class="d">downlinks from ONE 50-person meeting on one SFU (50×49) — do this on the board</div></div>
+    <div class="stat c5"><div class="n">Tens of Tbps</div><div class="d">fleet-wide ingress + egress — but PER-MEETING it's tiny. The scaling unit is meetings.</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    <strong>The network is asymmetric: uplink is scarce, downlink is abundant.</strong> 10 people on mesh = 9 uplinks × 2.5 Mbps ≈ 22.5 Mbps UP from a single phone — dead on arrival on every network in the world. The whole architecture decision (SFU) is just: <em>move the stream multiplication to the abundant direction — downlink.</em>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — control plane tiny, media plane enormous</h2>
+  <p>Control plane and media plane have <strong>~1000× different economics</strong>. Conflating them is the classic mistake; the split IS the design. Control = boring CRUD + presence, 5 minutes. Media = specialized UDP relay fleets placed near users — the whole round.</p>
+
+  <div class="arch">
+    <!-- CONTROL LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">control plane · tiny, fast, boring</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">👤</span><div class="t">Host</div><div class="s">creates meeting</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">📅</span><div class="t">Meeting Service</div><div class="s">meeting_id + join tokens (auth, TTL, waiting room)</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Meeting State</div><div class="s">participant list, mute, active speaker — small, replicated, single coordinator per meeting</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node special"><span class="icon">🧭</span><div class="t">SFU Assignment</div><div class="s">geo-nearest node with headroom; client probes RTT to candidates — measurement beats configuration</div><span class="tag">SPECIAL</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🔔</span><div class="t">Signaling</div><div class="s">websocket: join/leave, SDP offer/answer, ICE, layer switches, active-speaker events</div><span class="tag">SERVICE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- MEDIA LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">media plane · the whole round</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">Participant</div><div class="s">sends ONE uplink: 3 simulcast layers of itself (1080p/360p/180p)</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node special"><span class="icon">🔀</span><div class="t">SFU</div><div class="s">selective forwarding unit — forwards packets WITHOUT decoding; picks which layer each receiver gets</div><span class="tag">SPECIAL</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node client"><span class="icon">📱</span><div class="t">Other Participants</div><div class="s">each receives N−1 downlinks — poor-network folks get 360p, good ones get 1080p, zero server transcode</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">🎙️</span><div class="t">Active Speaker</div><div class="s">audio energy per uplink measured at the SFU → signaling events → clients highlight. Event-driven, 100ms-ish.</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">⏺️</span><div class="t">Recording (v2)</div><div class="s">a headless participant that composites + encodes — the ONE place MCU-style mixing exists — never on the live path</div><span class="tag">WORKERS</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database (durable truth)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>workers (async)</span>
+      <span><span class="swatch" style="background:var(--pink)"></span>special (SFU / assignment)</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why an SFU, not mesh?</strong> Mesh multiplies UPLINKS (the scarce direction); SFU receives one uplink per participant and multiplies DOWNLINKS (the abundant direction). No codec CPU — the SFU never decodes, it just relays packets. Say the asymmetry insight out loud.</li>
+      <li><strong>Why not an MCU (mixer)?</strong> The MCU decodes all streams, composites one picture, re-encodes: CPU-brutal, and everyone sees the same composite. Legacy telecom pattern — know it, don't pick it. Its one modern use: the recording bot.</li>
+      <li><strong>Why simulcast?</strong> The client encodes 3 versions of itself at once; the SFU picks per receiver. Adaptation with zero server-side transcode — same adapt-to-network idea as ABR in streaming, moved from the server's ladder to the client's uplink. This is how you survive video calls on Indian mobile data.</li>
+      <li><strong>Why UDP fire-and-forget?</strong> The 150ms budget has no retransmit slack: a retransmitted packet arrives too late to matter. FEC/NACK within the codec's window, concealment beyond it. Late = dropped. One sentence, shows respect for the domain.</li>
+      <li><strong>Why is signaling a plain websocket?</strong> Signaling (who to connect to, SDP offer/answer) is rare, tiny, two-way — a websocket to the control plane. Media is continuous and huge — UDP to the SFU. Different shapes, different planes.</li>
+      <li><strong>Honest caveat on mesh:</strong> it's not wrong — 1:1 calls go mesh/direct (no server at all if NAT allows); 3+ go SFU. Say that; absolute answers here are a red flag.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="topo" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Mesh vs MCU vs SFU — derive it live</h2>
+  <p>Drag the participant count. Watch each topology's connection lines and the per-participant uplink load. Mesh explodes; SFU stays clean.</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <div class="mode-tabs" id="mode-tabs">
+        <button data-mode="mesh" class="on">MESH (P2P)</button>
+        <button data-mode="mcu">MCU (mix)</button>
+        <button data-mode="sfu">SFU (forward)</button>
+      </div>
+      <button class="btn reset" id="btn-reset">reset</button>
+    </div>
+    <div class="slider-row">
+      <span style="width:150px">👥 participants: <b id="np-val" style="color:var(--blue)">4</b></span>
+      <input type="range" id="np-slider" min="2" max="20" step="1" value="4">
+    </div>
+    <div class="sim-stage" id="stage">
+      <canvas id="topo-canvas" width="1020" height="320"></canvas>
+    </div>
+    <div class="sim-stats">
+      <span>uplink / participant: <b id="st-up" style="color:var(--green)">1</b></span>
+      <span>downlink / participant: <b id="st-down" style="color:var(--blue)">3</b></span>
+      <span>uplink Mbps / participant: <b id="st-mbps" style="color:var(--amber)">2.5</b></span>
+      <span>server streams: <b id="st-srv" style="color:var(--cyan)">12</b></span>
+      <span>verdict: <b id="st-verdict" style="color:var(--green)">fine</b></span>
+    </div>
+    <div class="sim-readout" id="sim-readout">4 participants. Mesh is fine here. Drag to 10 and watch mesh's uplink explode — then toggle SFU.</div>
+  </div>
+
+  <div class="grid3" style="margin-top:18px">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">Mesh</span>
+      <p style="font-size:.88rem;margin:0">Every participant sends directly to every other: N−1 uplinks each.</p>
+      <p style="font-size:.88rem;margin:8px 0 0" class="muted">✅ Zero servers, lowest latency for 1:1.<br>❌ 10 people = 9 uplinks × 2.5 Mbps from one phone. Dead on arrival.</p>
+    </div>
+    <div class="panel">
+      <span class="label" style="color:var(--amber)">MCU</span>
+      <p style="font-size:.88rem;margin:0">Server decodes ALL streams, composites one picture, re-encodes, sends 1 downlink each.</p>
+      <p style="font-size:.88rem;margin:8px 0 0" class="muted">✅ 1 downlink, simplest client.<br>❌ Codec CPU brutal, everyone sees the same composite. Legacy — know it, don't pick it.</p>
+    </div>
+    <div class="panel" style="border-color:rgba(63,185,80,.5)">
+      <span class="label" style="color:var(--green)">SFU — the production answer</span>
+      <p style="font-size:.88rem;margin:0">Server forwards packets without decoding. Each participant: 1 uplink, N−1 downlinks. Simulcast picks per-receiver quality.</p>
+      <p style="font-size:.88rem;margin:8px 0 0" class="muted">✅ Multiplication moved to the abundant direction — downlink.<br>1:1 goes mesh/direct; 3+ goes SFU.</p>
+    </div>
+  </div>
+
+  <div class="panel say">
+    <span class="label">Framing sentence — memorize this</span>
+    "SFU beats mesh and MCU by putting stream multiplication on the abundant direction — downlink — and simulcast adapts quality per receiver without any server-side transcode."
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>SFU (forward, no decode)</td><td>Mesh / MCU</td><td>Mesh kills uplink at N&gt;4; MCU burns codec CPU. SFU multiplies downlink — the abundant direction.</td></tr>
+    <tr><td>Simulcast (client sends 3 layers)</td><td>Server-side transcode</td><td>Adaptation without server CPU; poor networks get low layers. ABR's idea moved to the uplink.</td></tr>
+    <tr><td>UDP fire-and-forget media</td><td>TCP retransmit</td><td>Late media is useless media; the 150ms budget has no retransmit slack.</td></tr>
+    <tr><td>Control / media plane split</td><td>One service does both</td><td>~1000× different economics, scaling units, and failure modes. Kafka-less CRUD + presence vs UDP relay fleets.</td></tr>
+    <tr><td>Graceful degradation ladder (layers → audio-only)</td><td>Drop the call</td><td>Bad networks are the common case in India, not the exception.</td></tr>
+  </table>
+
+  <div class="panel">
+    <span class="label" style="color:var(--blue)">The subtle one: measurement beats configuration</span>
+    <p style="margin:0">A user on a VPN looks like they're in Amsterdam. Region assignment by IP would put them on a distant SFU. Instead the client probes RTT to 2–3 candidate nodes and picks — same lesson as multi-CDN: nearest-<em>measured</em> beats nearest-<em>configured</em>.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives — compact</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① WebRTC — the stack in six sentences</h3>
+    <p style="font-size:.9rem;margin:0">Media over SRTP (encrypted), DTLS handshake, ICE/STUN/TURN for NAT traversal — most connections go direct-ish; TURN relays when NATs won't (which at 3+ participants is your SFU anyway). Signaling (SDP offer/answer) is YOUR choice — websockets to the control plane. Jitter buffers, loss concealment, echo cancellation are client-side. <em>This paragraph is enough — the interviewer wants architecture, not RFCs.</em></p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Meeting lifecycle</h3>
+    <p style="font-size:.9rem;margin:0">Create → meeting_id, auth tokens, schedule metadata. Join → auth → waiting room / lobby rules → admission → SFU assignment (geo-nearest with headroom; client probes RTT). Meeting state: single coordinator per meeting + events replicated to all SFU nodes and clients. 50-person meeting fits one SFU node; 300+ = distribute SFUs across nodes for the same meeting (cross-node forwarding — the scale ceiling, mention it).</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ Active speaker — a crisp sub-design</h3>
+    <p style="font-size:.9rem;margin:0">Audio energy per uplink measured at the SFU → signaling events → clients highlight the speaker. Simple, event-driven, ~100ms. Narrate this one crisply — it's a perfect small design to show you can zoom in.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ Cost economics — the ops answer</h3>
+    <p style="font-size:.9rem;margin:0">Media relay egress is the whole cost model. Simulcast reduces egress (most receivers get low layers), regional SFU placement reduces backhaul, and idle capacity re-shapes: meetings are bursty in office-hours shape (9am/6pm peaks) — unlike Hotstar's evening/event shape. Say the contrast; it shows range.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Recording (v2 probe)</h3>
+    <p style="font-size:.9rem;margin:0">A headless participant that receives the forwarded streams → composites + encodes (the ONE place MCU-style mixing exists) → object store → the media pipeline from the streaming design (transcode, thumbnail, storage). Never on the live path; a separate fleet.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — the media plane is chattier than you think</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">SFU node dies mid-meeting</span>
+      Clients rejoin via the control plane → reassigned to a healthy node → ~5–10s gap. The rejoin protocol IS the resilience unit: meeting state survived in the control plane, media just re-establishes. Never co-locate the two planes.
+    </div>
+    <div class="panel warn">
+      <span class="label">Bad-network participant (2G in a 50-person call)</span>
+      Degradation ladder, by design: SFU drops their simulcast layer for others (they receive 180p), their uplink becomes audio-only if needed, others see them low-res or tile-only. <strong>Per-participant degradation, never per-meeting.</strong>
+    </div>
+    <div class="panel warn">
+      <span class="label">Packet loss on the media path</span>
+      Late = dropped (UDP semantics). FEC/NACK within the codec's window; beyond it, loss concealment covers the gaps. A retransmitted packet would arrive after the moment it was for — the 150ms budget decides the protocol.
+    </div>
+    <div class="panel warn">
+      <span class="label">Region assignment wrong (user on VPN)</span>
+      Client measures RTT to 2–3 candidate SFUs and picks the fastest — measurement beats configuration, the multi-CDN lesson transplanted. No operator knob fixes what a probe fixes in one round-trip.
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>1M concurrent meetings — how do you place SFUs?</summary>
+    <div class="body">Geo-distributed fleet, capacity-based assignment (geo-nearest with headroom). Traffic is office-hours shaped (9am/6pm peaks) vs Hotstar's event shape — so capacity follows the sun and the workday, re-shaping idle regions. Meeting state is small and replicated; the fleet unit is meetings, not bytes.</div>
+  </details>
+  <details>
+    <summary>50-person meeting, one person on 2G?</summary>
+    <div class="body">Simulcast: they receive 180p, their uplink is audio; others see them low-res or tile-only. Degradation per participant, not per meeting. The ladder: video layers → audio-only → nothing, presented explicitly.</div>
+  </details>
+  <details>
+    <summary>Why not serve video over HTTP/HLS like everything else?</summary>
+    <div class="body">HLS latency = seconds of chunking; conversation needs &lt; 300ms. The protocol follows the latency budget — broadcast tolerates 20s behind live, turn-taking tolerates nothing. It's the same data plane insight, pointed the other way.</div>
+  </details>
+  <details>
+    <summary>How does screen share differ?</summary>
+    <div class="body">Content-type switch: sharp text needs keyframes and higher bitrate, no motion smoothing. Same SFU path, different encoder config. Screen share is the case where resolution matters more than frame rate.</div>
+  </details>
+  <details>
+    <summary>E2E encryption?</summary>
+    <div class="body">DTLS-SRTP is already point-to-point encrypted; for true E2E where the server can't see: keys negotiated out-of-band (Zoom E2E's actual design). The SFU becomes an opaque relay — it already doesn't decode, so it's almost free. SAY that: the architecture choice pays off twice.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "Media plane and control plane have thousand-fold different economics — the design is the split: boring CRUD and presence on one side, UDP relay fleets on the other. SFU beats mesh and MCU by putting stream multiplication on the abundant direction — downlink — and simulcast adapts quality per receiver without any server-side transcode. The 150ms conversational budget changes every instinct: late packets are dropped, never retransmitted; and degradation is a designed ladder — video layers, then audio-only — because bad networks are the common case, not the exception."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — zoom demo
+</footer>
+
+<script>
+(function () {
+  // ── topology calculator ──
+  const cv = document.getElementById("topo-canvas");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  let mode = "mesh", N = 4;
+
+  function layout() {
+    // SFU/MCU server sits center; participants on a circle around it
+    const cx = W / 2, cy = H / 2, R = Math.min(H, W * 0.4) / 2 - 44;
+    const pts = [];
+    for (let i = 0; i < N; i++) {
+      const a = -Math.PI / 2 + (i / N) * Math.PI * 2;
+      pts.push({ x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) });
+    }
+    return { cx, cy, pts };
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    const { cx, cy, pts } = layout();
+    const meshBad = mode === "mesh" && N >= 10;
+
+    // lines
+    ctx.lineWidth = 1.2;
+    if (mode === "mesh") {
+      ctx.strokeStyle = meshBad ? "rgba(248,81,73,.55)" : "rgba(88,166,255,.45)";
+      for (let i = 0; i < N; i++)
+        for (let j = i + 1; j < N; j++) {
+          ctx.beginPath(); ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[j].x, pts[j].y); ctx.stroke();
+        }
+    } else {
+      // hub-and-spoke to server
+      const col = mode === "sfu" ? "rgba(63,185,80,.5)" : "rgba(210,153,34,.5)";
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      pts.forEach(p => {
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(cx, cy); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(p.x, p.y); ctx.stroke();
+      });
+    }
+
+    // server (mcu/sfu)
+    if (mode !== "mesh") {
+      const c = mode === "sfu" ? "#3fb950" : "#d29922";
+      ctx.fillStyle = "#1c2333"; ctx.strokeStyle = c; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, 26, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = c; ctx.font = "20px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(mode === "sfu" ? "🔀" : "🎛️", cx, cy + 7);
+      ctx.font = "10px monospace";
+      ctx.fillText(mode === "sfu" ? "SFU" : "MCU", cx, cy + 42);
+    }
+
+    // participants
+    pts.forEach((p, i) => {
+      ctx.fillStyle = "#1c2333";
+      ctx.strokeStyle = mode === "mesh" && meshBad ? "var(--red)" : "#9aa4b2";
+      ctx.strokeStyle = meshBad ? "#f85149" : "#9aa4b2";
+      ctx.lineWidth = meshBad ? 2 : 1.2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#e6edf3"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("😀", p.x, p.y + 5);
+    });
+
+    if (meshBad) {
+      ctx.fillStyle = "#f85149"; ctx.font = "bold 12px monospace"; ctx.textAlign = "center";
+      ctx.fillText("⚠ MESH MELTDOWN: " + (N - 1) + " uplinks × 2.5 Mbps ≈ " + ((N - 1) * 2.5).toFixed(1) + " Mbps UP per phone", W / 2, 16);
+    }
+  }
+
+  function stats() {
+    const up = mode === "mesh" ? N - 1 : 1;
+    const down = mode === "mesh" ? N - 1 : (mode === "mcu" ? 1 : N - 1);
+    document.getElementById("st-up").textContent = up;
+    document.getElementById("st-down").textContent = down;
+    const mbps = mode === "mesh" ? (up * 2.5) : (mode === "mcu" ? 2.5 : 2.5);
+    document.getElementById("st-mbps").textContent = mbps.toFixed(1);
+    const srv = mode === "mesh" ? 0 : (mode === "mcu" ? N : N * (N - 1));
+    document.getElementById("st-srv").textContent = srv;
+    const upEl = document.getElementById("st-mbps");
+    const verdictEl = document.getElementById("st-verdict");
+    const readout = document.getElementById("sim-readout");
+    if (mode === "mesh") {
+      const bad = N >= 10;
+      upEl.style.color = bad ? "var(--red)" : "var(--amber)";
+      verdictEl.textContent = bad ? "MELTDOWN" : "fine";
+      verdictEl.style.color = bad ? "var(--red)" : "var(--green)";
+      readout.innerHTML = bad
+        ? '✗ <span class="bad">' + N + ' people on mesh: each phone uploads ' + (N - 1) + ' separate streams = ' + ((N - 1) * 2.5).toFixed(1) + ' Mbps UP. Uplink is the scarce resource on every network in the world — mesh is dead past ~4. Switch to SFU.</span>'
+        : '△ <span class="good">Mesh at ' + N + ' people: ' + (N - 1) + ' uplinks × 2.5 Mbps = ' + ((N - 1) * 2.5).toFixed(1) + ' Mbps up. Workable — and for 1:1, mesh/direct (no server at all) is the right answer.</span>';
+    } else if (mode === "mcu") {
+      upEl.style.color = "var(--amber)";
+      verdictEl.textContent = N <= 20 ? "works, CPU-heavy" : "CPU-bound";
+      verdictEl.style.color = "var(--amber)";
+      readout.innerHTML = '△ <span class="bad">MCU: server decodes all ' + N + ' streams, composites one picture, re-encodes it. Everyone gets 1 clean downlink — but codec CPU scales with N and everyone sees the same composite. Legacy telecom pattern. Its one modern use: the recording bot.</span>';
+    } else {
+      upEl.style.color = "var(--green)";
+      verdictEl.textContent = "clean";
+      verdictEl.style.color = "var(--green)";
+      readout.innerHTML = '✓ <span class="good">SFU at ' + N + ' people: each participant uploads exactly ONE stream (3 simulcast layers of themselves), downloads the other ' + (N - 1) + '. Server relays ' + (N * (N - 1)) + ' downlink streams without decoding a single one. At 50 participants that\'s 2,450 downlinks — and downlink is the abundant direction.</span>';
+    }
+    document.getElementById("np-val").textContent = N;
+    document.getElementById("stage").style.borderColor = (mode === "mesh" && N >= 10) ? "var(--red)" : "var(--border)";
+    draw();
+  }
+
+  document.getElementById("np-slider").addEventListener("input", e => { N = +e.target.value; stats(); });
+  document.getElementById("btn-reset").onclick = () => {
+    mode = "mesh"; N = 4;
+    document.getElementById("np-slider").value = 4;
+    document.querySelectorAll("#mode-tabs button").forEach((x, i) => x.classList.toggle("on", i === 0));
+    document.getElementById("sim-readout").textContent = "Reset. 4 participants. Mesh is fine here. Drag to 10 and watch mesh's uplink explode — then toggle SFU.";
+    stats();
+  };
+  document.querySelectorAll("#mode-tabs button").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll("#mode-tabs button").forEach(x => x.classList.remove("on"));
+      b.classList.add("on"); mode = b.dataset.mode; stats();
+    };
+  });
+
+  stats();
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

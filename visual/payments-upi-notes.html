@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design a Payments System (UPI) — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-lane:last-child { margin-bottom: 0; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 190px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.workers { border-color: var(--cyan); }
+  .node.workers .tag { background: rgba(57,210,224,.15); color: var(--cyan); }
+  .node.special { border-color: var(--pink); }
+  .node.special .tag { background: rgba(247,120,186,.15); color: var(--pink); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.primary:hover { background: #388bfd; color: #fff; }
+  .btn.danger { border-color: var(--red); color: var(--red); }
+  .btn.danger:hover { background: rgba(248,81,73,.12); }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .toggle-row { display: flex; align-items: center; gap: 8px; font-size: .8rem; font-family: monospace; color: var(--muted); }
+  .sim-stage { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-height: 300px; padding: 16px; position: relative; overflow: hidden; transition: border-color .3s; }
+  .sim-stage.melt { border-color: var(--red); }
+  .step-list { font-family: monospace; font-size: .78rem; }
+  .step { display: flex; gap: 10px; align-items: flex-start; padding: 5px 8px; border-radius: 6px; margin-bottom: 3px; opacity: 0; transform: translateX(-8px); transition: all .3s; }
+  .step.show { opacity: 1; transform: translateX(0); }
+  .step .dot { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: .7rem; background: var(--panel2); }
+  .step.ok .dot { border-color: var(--green); color: var(--green); }
+  .step.bad { background: rgba(248,81,73,.08); border-left: 2px solid var(--red); }
+  .step.bad .dot { border-color: var(--red); color: var(--red); }
+  .step.info .dot { border-color: var(--blue); color: var(--blue); }
+  .step .txt b { color: var(--text); }
+  .balance-strip { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .acct { flex: 1; min-width: 180px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+  .acct .who { font-size: .72rem; font-family: monospace; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+  .acct .amt { font-size: 1.35rem; font-weight: 700; font-family: monospace; }
+  .acct .sub { font-size: .7rem; color: var(--muted); }
+  .ledger-row { font-family: monospace; font-size: .72rem; color: var(--muted); padding: 2px 0; }
+  .ledger-row.debit { color: var(--red); }
+  .ledger-row.credit { color: var(--green); }
+  .sim-readout { margin-top: 12px; font-family: monospace; font-size: .78rem; color: var(--muted); min-height: 20px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#est">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#idem">4 · Idempotency Simulator</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design a Payments System (UPI-style)</h1>
+  <p class="lead">Your home turf. The round is not "move money" — it's <strong>never move it twice</strong>. Idempotency, the ledger, and the saga are the interview.</p>
+  <div class="hero-badges">
+    <span class="badge">45-min round</span>
+    <span class="badge">Core skill tested: <b>idempotency + double-spend prevention</b></span>
+    <span class="badge">Difficulty: <b>payments-domain staple (PhonePe anchor)</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — ask, then scope</h2>
+  <p>One-line restatement: <em>"Transfer money person-to-person, and never get the numbers wrong."</em> Then ask 3–5 questions and propose defaults.</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>P2P transfer (the core — scope to this if told to shrink)</li>
+        <li>Balance check / mini-statement</li>
+        <li><strong>Idempotency</strong>: a retried payment must NEVER double-debit — the #1 non-functional requirement in practice</li>
+        <li>Refund + reversal of a failed-but-debited transaction</li>
+        <li>2FA (UPI PIN)</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Bill pay, P2M, QR collect → name them, park them</li>
+        <li>Mandates / subscriptions → deferred</li>
+        <li>Cross-border → totally different compliance</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Consistency budget — state this early (it inverts the usual instinct)</span>
+    <ul style="margin:0">
+      <li><strong>Correctness over availability</strong> — an unavailable payment is annoying; a wrong balance is a regulator incident and a run on trust</li>
+      <li>p99 payment completion &lt; 3–5s (user abandons / walks out of the shop otherwise)</li>
+      <li>Zero double-spend, zero negative balances — enforced by mechanism, not by hope</li>
+      <li>Balance reads: slightly stale is fine (display-only). Ledger writes: never stale, never lost</li>
+    </ul>
+    Say the inversion out loud: "in a network partition, would you rather be unavailable (CP) or risk double-spend (AP)? For payments: CP, every time." Interviewers score this.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="est" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — the bottleneck is not storage</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">100M</div><div class="d">daily active users</div></div>
+    <div class="stat c2"><div class="n">~200M</div><div class="d">transactions / day (UPI does 13–16B/month)</div></div>
+    <div class="stat c3"><div class="n">2K</div><div class="d">TPS average · 6–10K TPS peak (festivals, salary day, IPL drops)</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c1"><div class="n">~1–2KB</div><div class="d">per txn (ledger rows + idempotency + audit)</div></div>
+    <div class="stat c3"><div class="n">~500GB/day</div><div class="d">raw → ~1.3 PB cold over 7-year compliance retention</div></div>
+    <div class="stat c4"><div class="n">Postgres-scale</div><div class="d">NOT petabyte-scale numbers</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    The numbers are Postgres-at-scale, not petabyte-scale. <strong>The bottleneck is never storage — it's contention and correctness.</strong> A single hot merchant account row can be the whole system's chokepoint at 2K TPS. Say this; it frames the entire round.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — the skeleton</h2>
+  <p>UPI in one sentence: <strong>"NPCI is the atomicity coordinator between two bank core-banking systems that don't trust each other, and the TxnID is the idempotency key end-to-end."</strong> The TxnID is generated once, and every retry carries the same ID — banks see a transaction exactly once.</p>
+
+  <div class="arch">
+    <!-- UPI LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">upi switch</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">Payer App</div><div class="s">PhonePe — user enters PIN (2FA, validated by the bank, not the PSP)</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">⚙️</span><div class="t">Payer PSP</div><div class="s">PhonePe's server — creates the TxnID, starts the saga</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node special"><span class="icon">🔀</span><div class="t">NPCI Switch</div><div class="s">routes by handle (faizan@ybl) — the atomicity coordinator between banks</div><span class="tag">SPECIAL</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🏦</span><div class="t">Payee PSP → CBS</div><div class="s">payee bank's core banking system — credits the account</div><span class="tag">SERVICE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- OUR SYSTEM LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">our system</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">📱</span><div class="t">Client</div><div class="s">generates the Idempotency-Key per button press, not per retry</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🚪</span><div class="t">API Gateway</div><div class="s">auth + rate limit (token bucket, fail-closed for money endpoints)</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">⚙️</span><div class="t">Payment Service</div><div class="s">orchestrates the saga, holds the idempotency key — ONE service, not microservices-per-type</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">⚡</span><div class="t">Redis</div><div class="s">idempotency fast path (SETNX+TTL) + balance cache — optimization, never the guarantee</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Ledger (Postgres)</div><div class="s">append-only ledger + balance ≥ 0 constraints — the durable truth</div><span class="tag">DATABASE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- ASYNC LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">async fan-out</span>
+      <div class="arch-row">
+        <div class="node queue"><span class="icon">📮</span><div class="t">Kafka</div><div class="s">txn event log — the log IS a database; replay = reconciliation backstop</div><span class="tag">MESSAGE QUEUE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node workers"><span class="icon">🕵️</span><div class="t">Fraud Scoring</div><div class="s">sync rule engine before debit (catches 90%, zero latency), ML async</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node workers"><span class="icon">🔔</span><div class="t">Notifications</div><div class="s">SMS/push via queue AFTER commit — a slow SMS gateway can never fail a payment</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node workers"><span class="icon">🧮</span><div class="t">Reconciliation</div><div class="s">compares ledger vs bank statements, fixes breaks via reversals — where correctness actually lives</div><span class="tag">WORKERS</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>queue (async log)</span>
+      <span><span class="swatch" style="background:var(--green)"></span>cache (fast, losable)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database (durable truth)</span>
+      <span><span class="swatch" style="background:var(--cyan)"></span>workers (consumers)</span>
+      <span><span class="swatch" style="background:var(--pink)"></span>special (external coordinator)</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why ACID Postgres, not MongoDB/Cassandra?</strong> Money needs multi-row constraints (balance ≥ 0 across accounts), foreign keys, and strict serializability on hot rows. NoSQL's CAP trade (availability over consistency) is exactly backwards for money — an unavailable payment retries harmlessly; a wrong payment is irreversible. <em>Cassandra is fine for the event stream AROUND payments (fraud signals, notifications), never for the ledger.</em></li>
+      <li><strong>Why Redis, but only as a cache?</strong> Fast for the idempotency fast path and balance cache, but its durability (AOF everysec = up to 1s loss) is not money-grade as source of truth. <em>This is exactly your PhonePe idempotency system's architecture: Redis SETNX + 24h cache in front of durable financial state — tell that story here.</em></li>
+      <li><strong>Why Kafka, not RabbitMQ?</strong> Kafka is a distributed log: N independent consumers (fraud, notif, analytics) read the same stream at their own pace, and replay = reconciliation backstop. RabbitMQ deletes messages on ack — you can't re-read history for an audit. <em>RabbitMQ still fits for ops-style task queues with rich routing — a principled hybrid, not fashion.</em></li>
+      <li><strong>Why ONE payment service, not microservices per type?</strong> The saga needs to see all its steps; split it and you buy 2PC (two-phase commit — a blocking protocol where a stuck coordinator freezes everyone) back through the network. Fan out AROUND the money path, not through it.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="idem" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Idempotency & retry simulator — where the round is won</h2>
+  <p>A payment is a saga (a chain of steps where each step has a compensating undo step). Watch the idempotency key catch a retry — then flip the toggle off and watch the double-charge.</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <button class="btn primary" id="btn-pay">💸 Send payment ₹500</button>
+      <button class="btn" id="btn-retry">📡 Network fails — client retries</button>
+      <button class="btn" id="btn-creditfail">💥 Credit step fails</button>
+      <label class="toggle-row"><input type="checkbox" id="tgl-idem"> WITHOUT idempotency (disaster mode)</label>
+      <button class="btn reset" id="btn-reset">reset</button>
+    </div>
+    <div class="balance-strip">
+      <div class="acct"><div class="who">Alice (payer)</div><div class="amt" id="bal-a">₹10,000</div><div class="sub" id="sub-a">available: ₹10,000</div></div>
+      <div class="acct"><div class="who">Bob (payee)</div><div class="amt" id="bal-b">₹2,000</div><div class="sub" id="sub-b">available: ₹2,000</div></div>
+      <div class="acct"><div class="who">Redis idem key</div><div class="amt" id="idem-state" style="font-size:.95rem;color:var(--muted)">—</div><div class="sub" id="idem-sub">SETNX idem:{key} + TTL 24h</div></div>
+    </div>
+    <div class="sim-stage" id="sim-stage">
+      <div class="step-list" id="steps"></div>
+    </div>
+    <div class="sim-readout" id="sim-readout">Send a payment, then retry it. Idempotency key: <span class="mono">pay_abc123</span> — same key on every retry.</div>
+  </div>
+
+  <div class="grid3" style="margin-top:18px">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">Redis = fast path</span>
+      <p style="font-size:.88rem;margin:0"><span class="mono">SETNX idem:{key}</span> (set-if-not-exists) with a 24h TTL. Same key + same body fingerprint (SHA-256 of the request) → replay the cached response. Same key + different body → 422: client bug.</p>
+    </div>
+    <div class="panel">
+      <span class="label" style="color:var(--amber)">DB constraint = the wall</span>
+      <p style="font-size:.88rem;margin:0"><span class="mono">UNIQUE(idempotency_key)</span> on the txn table. Redis can lose a key (eviction, failover) — if it does, the DB constraint alone still prevents double-debit. Cache for speed, constraint for correctness.</p>
+    </div>
+    <div class="panel">
+      <span class="label" style="color:var(--green)">Saga = undo chain</span>
+      <p style="font-size:.88rem;margin:0">Debit succeeded, credit failed → a REVERSAL entry credits the payer back. Txn stuck &gt; timeout → reconciliation job reverses it. This IS NPCI's T+1 auto-reversal, same idea.</p>
+    </div>
+  </div>
+
+  <div class="panel say">
+    <span class="label">Framing sentence — memorize this</span>
+    "Exactly-once delivery is a myth — exactly-once EFFECT is engineering: at-least-once delivery plus idempotent consumers deduping by key. I built exactly that at PhonePe for financial endpoints — Redis SETNX + body fingerprinting + a DB unique constraint as the wall."
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>Ledger + constraint (append-only), no mutable balance</td><td>Read balance → check → write</td><td>The read-check-write races at 2K TPS → double-spend. Append-only inserts never conflict; audit trail comes free.</td></tr>
+    <tr><td>Row locks (<span class="mono">SELECT … FOR UPDATE</span>) v1</td><td>Optimistic version column</td><td>Correct + simple for per-user accounts (a person pays one at a time). Optimistic retries explode under hot-merchant contention.</td></tr>
+    <tr><td>Postgres, single primary first</td><td>Shard / NoSQL day one</td><td>5–20K simple TPS on a big box covers UPI peak. Premature distribution is how fintech startups lose money.</td></tr>
+    <tr><td>Saga + compensations</td><td>2PC (two-phase commit)</td><td>2PC blocks; coordinator failure freezes participants holding locks. Sagas stay available, reconciliation backstops the gaps.</td></tr>
+    <tr><td>Sub-account fan-out for hot merchants</td><td>More DB shards</td><td>Contention is on ONE row — horizontal scaling adds traffic TO the hot row. Shard the ACCOUNT: N sub-accounts, credits round-robin, balance = SUM.</td></tr>
+    <tr><td>Kafka (log) as event backbone</td><td>RabbitMQ (broker)</td><td>Replay for audit/reconciliation + independent consumer groups. RabbitMQ for ops-style task queues is a principled hybrid.</td></tr>
+    <tr><td>Outbox pattern for txn events</td><td>Dual-write (DB + Kafka)</td><td>Crash between the two writes = lost or phantom event. Outbox table in the same DB txn + CDC relay — no gap.</td></tr>
+  </table>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① The double-spend race — three mechanisms</h3>
+    <p style="font-size:.9rem;margin:0">Read balance → check ≥ amount → write works at 2 TPS; at 2,000 TPS two concurrent payments read the same balance and both pass. The ladder: <strong>(A) row lock</strong> — correct v1, serializes per-account (fine for people); <strong>(B) optimistic version column</strong> — no locks, great for low-contention per-user accounts; <strong>(C) ledger + constraint</strong> — append-only entries, running-balance column updated in the same txn (O(1) reads, ledger truth). Production is C.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Sub-account fan-out — the celebrity key, wearing a suit</h3>
+    <p style="font-size:.9rem;margin:0">A big merchant's ONE account row takes thousands of credits/sec — every credit serializes behind every other. Fix: N ledger sub-accounts (<span class="mono">bigmart#0…#15</span>), credits round-robin, balance = SUM (conserved — money can't be created by the split). 16 sub-accounts = 1/16th the contention, still ACID. Payouts drain lazily (they're batch anyway). Reads get an async aggregate cache — display staleness is consequence-free.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ Saga weakness — state it honestly</h3>
+    <p style="font-size:.9rem;margin:0">Sagas lose isolation: intermediate states are visible (payer debited, payee not yet credited). Mitigations: short windows, status-aware reads (<span class="mono">available_balance = settled − pending_out</span>), and reconciliation as the backstop. Fintech interviewers care more about your reconciliation story than your architecture diagram.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ Fraud + notifications placement</h3>
+    <p style="font-size:.9rem;margin:0">Fraud/risk check runs <strong>synchronously before debit</strong> — deterministic rules first (catch 90% with zero latency — your Arbiter rule engine), ML-scoring async, review queue for the gray zone. Notifications go out-of-band AFTER commit via queue — never inline.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Bank adapters — don't let a slow bank own your threads</h3>
+    <p style="font-size:.9rem;margin:0">Per-bank circuit breaker (stop calling a failing bank), timeout budget (leave the bank, don't let it leave you), bulkheads (one bank's slowness can't exhaust the connection pool), idempotent status queries for reconciliation. Same shape as your CDN-edge retry scoping at PhonePe: scope what you retry, never replay non-safe ops.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — close every deep dive with one</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">Money debited, payee never credited</span>
+      Saga stuck in debit-done. Reversal job flips it within T+1 (NPCI's mandate); the user sees a pending reversal in their mini-statement. This is the most-asked follow-up — have the full answer ready.
+    </div>
+    <div class="panel warn">
+      <span class="label">Redis loses the idempotency key</span>
+      Eviction or failover drops the key → a retry re-executes. The DB's UNIQUE(idempotency_key) constraint is the wall: the second insert fails, no double-debit. Cache is an optimization; the constraint is the guarantee.
+    </div>
+    <div class="panel warn">
+      <span class="label">Traffic 10×'s (festival spike)</span>
+      Single Postgres primary absorbs it (writes are small row inserts) until ~10K sustained TPS. Then shard by account_id — transfers across shards were already sagas, so nothing changes structurally.
+    </div>
+    <div class="panel warn">
+      <span class="label">One bank goes down</span>
+      Circuit breaker trips for that bank; its payments fail fast with a clean error instead of hanging. Refund path stays up (it must work even when everything else is degraded) and reconciliation catches in-flight breaks on recovery.
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>Where does the transaction ID live end-to-end?</summary>
+    <div class="body">Generated at the gateway, persisted at txn creation, propagated through the saga, used as the idempotency key at EVERY layer — the same key through your system AND through NPCI/bank. Every retry carries the same ID; banks see a transaction exactly once.</div>
+  </details>
+  <details>
+    <summary>Balance check at 2K TPS?</summary>
+    <div class="body">Redis cache with write-through on commit + short TTL. The stale read is bounded and consequence-free — it's display-only. The ledger remains the truth; the cache can always be rebuilt.</div>
+  </details>
+  <details>
+    <summary>Why not microservices per payment type?</summary>
+    <div class="body">The money path is ONE service — the saga needs to see all steps; distribute it and you buy 2PC back through the network. Fan out AROUND it (fraud, notif, analytics), never through it.</div>
+  </details>
+  <details>
+    <summary>When do you actually shard Postgres?</summary>
+    <div class="body">When write TPS > ~10K sustained, OR working set > RAM, OR per-shard contention on hot merchants — and the hot-merchant trigger fires FIRST (a single merchant's row is the hot key). The fix for hot merchants is sub-account fan-out, not sharding.</div>
+  </details>
+  <details>
+    <summary>Design Splitwise (the variant they ask payments candidates)</summary>
+    <div class="body">Same ledger, per-group accounts. Simplify-owes ledger entries net down to per-pair balances — debt simplification is a min-cash-flow graph problem; mention the algorithm by name. JioHotstar asked a payments candidate exactly this.</div>
+  </details>
+  <details>
+    <summary>Exactly-once delivery — yes or no?</summary>
+    <div class="body">No — it's a myth. At-least-once delivery + idempotent consumers deduping by key = exactly-once EFFECT. Kafka transactions only cover Kafka→Kafka flows, not side-effects like DB writes. "I built exactly that at PhonePe" is the strongest available answer.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "Correctness over availability — CP for money, every time. Append-only ledger with constraints, never a mutable balance; Redis only as the fast path, the DB unique constraint is the wall. Transfers are sagas with compensating reversals plus T+1 reconciliation as the backstop. Idempotency key end-to-end: client generates it per button press, SETNX+TTL catches retries, fingerprint catches wrong-body bugs. And hot merchants are celebrity keys — shard the account, not the database."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — payments / UPI demo · pairs with flash-sale.html & bookmyshow.html (same expiry + idempotency machinery)
+</footer>
+
+<script>
+(function () {
+  const AMT = 500;
+  let balA = 10000, balB = 2000, pending = 0;
+  let idemSeen = false, idemDone = false;
+  let executed = 0, idemOn = true, busy = false;
+  const stepsEl = document.getElementById("steps");
+  const stage = document.getElementById("sim-stage");
+  const readout = document.getElementById("sim-readout");
+  const tgl = document.getElementById("tgl-idem");
+
+  function money(n) { return "₹" + n.toLocaleString("en-IN"); }
+  function render() {
+    document.getElementById("bal-a").textContent = money(balA);
+    document.getElementById("bal-b").textContent = money(balB);
+    document.getElementById("sub-a").textContent = "available: " + money(balA - pending);
+    document.getElementById("sub-b").textContent = "available: " + money(balB);
+    const st = document.getElementById("idem-state");
+    const sb = document.getElementById("idem-sub");
+    if (!idemOn) { st.textContent = "DISABLED"; st.style.color = "var(--red)"; sb.textContent = "every request executes — watch the double-charge"; }
+    else if (!idemSeen) { st.textContent = "—"; st.style.color = "var(--muted)"; sb.textContent = "SETNX idem:pay_abc123 + TTL 24h"; }
+    else if (idemDone) { st.textContent = "COMPLETE ✓ replay"; st.style.color = "var(--green)"; sb.textContent = "same key + same fingerprint → cached response, no re-execution"; }
+    else { st.textContent = "IN_FLIGHT ⏳"; st.style.color = "var(--amber)"; sb.textContent = "key exists, first request still running → block/reject the retry"; }
+  }
+  function step(cls, html) {
+    const el = document.createElement("div");
+    el.className = "step " + cls;
+    el.innerHTML = '<span class="dot">›</span><span class="txt">' + html + "</span>";
+    stepsEl.appendChild(el);
+    requestAnimationFrame(() => el.classList.add("show"));
+    return el;
+  }
+  function reset() {
+    balA = 10000; balB = 2000; pending = 0;
+    idemSeen = idemDone = false; executed = 0; busy = false;
+    stepsEl.innerHTML = "";
+    stage.classList.remove("melt");
+    readout.innerHTML = 'Send a payment, then retry it. Idempotency key: <span class="mono">pay_abc123</span> — same key on every retry.';
+    render();
+  }
+
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  async function pay() {
+    if (busy) return;
+    // idempotency check at the gate
+    if (idemOn && idemDone) {
+      step("info", "<b>Dedupe hit:</b> key <span class='mono'>pay_abc123</span> COMPLETE → replay cached response. <b style='color:var(--green)'>No execution. No charge.</b>");
+      readout.innerHTML = "✓ <span class='good'>Idempotency worked: the retry collapsed into the cached response. Alice and Bob unchanged.</span>";
+      return;
+    }
+    if (idemOn && idemSeen) {
+      step("info", "<b>Dedupe hit:</b> key IN_FLIGHT → block/reject (prevents concurrent double-execution while the first is running).");
+      readout.innerHTML = "✓ <span class='good'>IN_FLIGHT guard held the door: concurrent retry rejected.</span>";
+      return;
+    }
+    busy = true; idemSeen = true;
+    executed++;
+    stage.classList.remove("melt");
+    step("info", "<b>Request #1:</b> POST /pay ₹500 — key <span class='mono'>pay_abc123</span>." + (idemOn ? " Redis SETNX → acquired." : " <b style='color:var(--red)'>(no idempotency — request will execute)</b>"));
+    await sleep(500);
+    // saga step 1: debit
+    step("ok", "<b>Saga 1/3 — DEBIT Alice −₹500</b> (local txn, guarded: balance ≥ 0) ✓");
+    balA -= AMT; pending = AMT; render();
+    await sleep(600);
+    step("ok", "<b>Saga 2/3 — CREDIT Bob +₹500</b> (local txn) ✓");
+    balB += AMT; render();
+    await sleep(500);
+    step("ok", "<b>Saga 3/3 — mark txn SUCCESS</b> ✓ — event → Kafka (outbox pattern)");
+    idemDone = true; pending = 0; busy = false; render();
+    readout.innerHTML = "✓ <span class='good'>Payment complete. Execution #" + executed + ". Now retry it — the key should catch the retry.</span>";
+  }
+
+  async function retry() {
+    if (busy) return;
+    if (!idemSeen) { readout.innerHTML = "△ Send a payment first."; return; }
+    step("info", "<b>Network dropped after the POST</b> — client auto-retries with the <b>same key</b> <span class='mono'>pay_abc123</span>, same body.");
+    await sleep(500);
+    if (idemOn) {
+      if (idemDone) {
+        step("info", "<b>Idempotency check:</b> key exists, fingerprint (SHA-256 of body) matches → <b style='color:var(--green)'>replay cached response, zero execution</b>.");
+        readout.innerHTML = "✓ <span class='good'>Retry caught by the idempotency key. Ledger shows ONE debit. This is the SETNX+TTL system you built at PhonePe.</span>";
+      } else {
+        step("info", "<b>Idempotency check:</b> key IN_FLIGHT → retry blocked while the first runs.");
+        readout.innerHTML = "✓ <span class='good'>IN_FLIGHT guard: concurrent double-execution prevented.</span>";
+      }
+    } else {
+      executed++;
+      step("bad", "<b>Retry EXECUTES AGAIN</b> — no idem key, no DB constraint: DEBIT Alice −₹500 (2nd time!)");
+      balA -= AMT; pending = AMT; render();
+      await sleep(600);
+      step("bad", "<b>CREDIT Bob +₹500 (2nd time)</b> — money created out of thin air? No — but Alice paid twice for one pizza.");
+      balB += AMT; render();
+      await sleep(400);
+      step("bad", "<b style='color:var(--red)'>DOUBLE-CHARGE.</b> Ledger has two debits, two credits. Support ticket, refund, lost trust. This is why idempotency is the #1 non-functional requirement.");
+      pending = 0; render();
+      stage.classList.add("melt");
+      readout.innerHTML = "✗ <span class='bad'>Without idempotency: ₹500 charged twice for one payment. Redis catches it fast; the UNIQUE(idempotency_key) DB constraint catches it even if Redis is down.</span>";
+    }
+  }
+
+  async function creditFail() {
+    if (busy) return;
+    if (!idemSeen) { readout.innerHTML = "△ Send a payment first."; return; }
+    busy = true;
+    step("info", "<b>Request:</b> pay ₹500 — key <span class='mono'>pay_abc123</span>. Saga begins…");
+    await sleep(500);
+    step("ok", "<b>Saga 1/3 — DEBIT Alice −₹500</b> ✓");
+    balA -= AMT; pending = AMT; render();
+    await sleep(700);
+    step("bad", "<b>Saga 2/3 — CREDIT Bob FAILS</b> (payee bank down). Money is debited but not credited!");
+    await sleep(700);
+    step("info", "<b>Compensating action fires:</b> REVERSAL ledger entry credits Alice +₹500 back. The saga undoes step 1.");
+    balA += AMT; pending = 0; render();
+    await sleep(600);
+    step("ok", "<b>Txn marked FAILED</b> — Alice is whole. If the reversal itself had failed, the reconciliation job catches it within T+1 (NPCI's auto-reversal mandate, same idea).");
+    idemDone = true; busy = false; render();
+    readout.innerHTML = "✓ <span class='good'>Saga compensation: debit rolled back on credit failure. Every step has an undo step — that's the whole pattern.</span>";
+  }
+
+  document.getElementById("btn-pay").onclick = pay;
+  document.getElementById("btn-retry").onclick = retry;
+  document.getElementById("btn-creditfail").onclick = creditFail;
+  document.getElementById("btn-reset").onclick = reset;
+  tgl.onchange = () => { idemOn = !tgl.checked; reset(); };
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

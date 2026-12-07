@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "73a36024-ef52-4a37-8e40-f5ec47ebc1c7",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-zoom-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/zoom.html",
+  "specification": {
+    "sha256": "3f16f14d25dbc118e8a05f09b22d21af6490e50c979895f5d73ef69ca0b9f99d",
+    "bytes": 6248
+  },
+  "artifact": {
+    "sha256": "c8eb1a938f57cb7ea385dcbb210558f252e7e038967a7af11a700c385ce5d7df",
+    "bytes": 827074
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "792acca5-c31d-4861-ad85-20146a9cb378",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-zomato-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/zomato.html",
+  "specification": {
+    "sha256": "5e852eb0f216995884675b9c2bf30c9a35342f946b2b6660a27a156952edfa6d",
+    "bytes": 7775
+  },
+  "artifact": {
+    "sha256": "5f0238e9a4dc84d37892a284f01ec799ab5c28fa7625e00527d881829f60bd8a",
+    "bytes": 831079
+  }
+}

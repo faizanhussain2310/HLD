@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0014830e-6c4f-4815-b4db-aef76c6e5a81",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-typeahead-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/typeahead.html",
+  "specification": {
+    "sha256": "bfba4f9aa5a4536a7889d2f27444768d2ef30fd6b2a52088bd0cd500c82d392c",
+    "bytes": 6296
+  },
+  "artifact": {
+    "sha256": "4a4dfabddee022143655810e1cf454789da98a15b1c1bea544cf70b22f909bae",
+    "bytes": 829913
+  }
+}

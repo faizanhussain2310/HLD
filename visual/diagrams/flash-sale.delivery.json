@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "1ce03529-14e9-41e8-b9e0-d279cae07428",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-flash-sale-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/flash-sale.html",
+  "specification": {
+    "sha256": "160efc651c20fb4729047c28cfa8914ffe4946c3f580186c6551c7f00f416d65",
+    "bytes": 6604
+  },
+  "artifact": {
+    "sha256": "2591d6718f4bdebdd4db2d3aed060a0cef2fb0243a449f4a7727a34d28e6809a",
+    "bytes": 833344
+  }
+}

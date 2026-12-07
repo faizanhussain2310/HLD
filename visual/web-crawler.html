@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Web Crawler · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🕷️ Web Crawler</div>
+  <a class="notes" href="web-crawler-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Fetch 10 billion pages a month.<br>Never knock on one door too hard.</h1>
+  <p>An HTTP GET is easy. The interview is about <b>politeness, picking what to crawl next, and treating failures as weather</b>, not incidents.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>politeness + frontier scheduling</b></span><span class="pill">🧭 pairs with: rate-limiter · notification</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Keep fetching pages, find new links, store the content for indexing, and never harm a site."</i> Then ask the questions below.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🌱">Seeds → fetch → extract links → discover more</li><li data-i="🗄️">Store raw HTML for the index pipeline</li><li data-i="🤖">Obey robots.txt (legal hygiene, v1)</li><li data-i="🔄">Recrawl so pages stay fresh</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="🙇"><b>Polite</b>: one request at a time per host</li><li data-i="📈">~4K pages/s just to stand still; build for 40K</li><li data-i="🌫️"><b>Eventually consistent</b>: a duplicate fetch is waste, not damage</li><li data-i="🛡️">Survive traps, bans and dead links</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="📚">Building the search index (another round)</li><li data-i="🖥️">JS rendering (100× cost, v2)</li><li data-i="🎯">Focused single-site crawler</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">How many pages, how fresh?</div><div class="b">10B pages, refreshed about every 30 days. News much faster, docs slower.</div></div></div>
+    <div class="flip"><div><div class="f">HTML only, or images and JS too?</div><div class="b">HTML only for v1. Rendering JS is a separate, budgeted pool later.</div></div></div>
+    <div class="flip"><div><div class="f">Is a duplicate fetch a bug?</div><div class="b"><b>No</b>, just wasted bandwidth. That allows a cheap, eventually consistent "seen" check.</div></div></div>
+    <div class="flip"><div><div class="f">What does the crawler hand off?</div><div class="b">Raw HTML in an object store + a Kafka event. The indexer is someone else's problem.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the quiet bottlenecks</h2>
+  <p class="sub">Drag the sliders. Fetching scales easily. Watch DNS and open connections.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    <b>10B pages ÷ 30 days ≈ 4K pages/s just to stand still.</b> Retries, redirects and new pages multiply that. The frontier is the buffer between "500M links found today" and "we fetch 40K/s", so <b>backpressure is the design</b>, not a failure.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Nothing here needs transactions. Each table answers one question: <b>have we seen this URL? what's next for this host? what may we fetch? where did the page go?</b> Hence five small stores, each the cheapest thing that answers its question.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/web-crawler.html" title="web-crawler architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/web-crawler.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one URL, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The coloured line is the path taken so far. The cards below show <b>what's in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two fetchers, one host</h2>
+  <p class="sub">The flow above is one URL. Real life is thousands of fetchers at once. Step through tick by tick and watch the shared thing in the middle.</p>
+  <span class="k">Race 1: two fetchers grab URLs for the same host</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: two extractors discover the same URL</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🙇</span><b>Politeness first</b>: one queue per host, one request at a time, Crawl-delay honoured.</div>
+    <div><span>🗺️</span><b>Shard the frontier by host hash</b>: one owner per host, so politeness holds with no locks.</div>
+    <div><span>🧹</span><b>Normalize, then dedupe</b>: Bloom filter in front, exact KV behind. Duplicates are waste, not damage.</div>
+    <div><span>🎚️</span><b>Priority = importance × staleness</b>. The frontier is a scheduler, not a FIFO.</div>
+    <div><span>🌦️</span><b>Failures are weather</b>: retry 503s with jitter, drop 404s, back off on 403s, budget traps.</div>
+    <div><span>📮</span><b>Hand off, don't index</b>: HTML to the object store, an event to Kafka. Recrawl with conditional GETs.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"A crawler is a politeness system first and a fetcher second. Per-host queues in a frontier sharded by host hash give one-at-a-time per host by construction. URLs are normalized, then deduped through a Bloom filter and a KV store that's eventually consistent on purpose. Priority is importance times staleness. Fetchers are async and stateless, with cached DNS and robots. Failures are weather: retry with jitter, drop the dead, back off from the angry. HTML goes to an object store and an event to Kafka; indexing is someone else's job."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(1) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "pages", label: "Pages to keep fresh", min: 1e9, max: 50e9, step: 1e9, value: 10e9, fmt },
+    { id: "days", label: "Refresh cycle", min: 1, max: 60, step: 1, value: 30, fmt: x => x + " days" },
+    { id: "over", label: "Overhead (retries, redirects, new pages)", min: 1, max: 10, step: 1, value: 5, fmt: x => x + "×" },
+    { id: "kb", label: "Average page size", min: 50, max: 500, step: 10, value: 200, fmt: x => x + " KB" },
+    { id: "lat", label: "Average fetch time", min: .2, max: 5, step: .1, value: 1, fmt: x => x.toFixed(1) + " s" },
+    { id: "dns", label: "DNS cache hit rate", min: 0, max: 99, step: 1, value: 0, fmt: x => x + "%" },
+  ],
+  compute: v => {
+    const base = v.pages / (v.days * 86400), rate = base * v.over, conns = rate * v.lat, dns = rate * (1 - v.dns / 100);
+    return [
+      { v: fmt(base) + "/s", l: "pages/s to stand still", h: "before any overhead" },
+      { v: fmt(rate) + "/s", l: "fetches/s to build for" },
+      { v: bytes(rate * v.kb * 1e3) + "/s", l: "ingress bandwidth" },
+      { v: bytes(v.pages * v.kb * 1e3), l: "raw storage (one copy)", h: "object store, compress it. Boring" },
+      { v: fmt(conns), l: "open connections at once", h: conns > 10000 ? "🔥 thread-per-request dies → async IO, ~10K per node" : "a few nodes", pct: conns / 1000, hot: conns > 10000 },
+      { v: fmt(dns) + "/s", l: "DNS lookups", h: dns > 5000 ? "🔥 the quiet bottleneck → cache + local resolver" : "cached, fine", pct: dns / 500, hot: dns > 5000 },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Bloom filter (in RAM)", verdict: "yes", tag: "PICK", why: "Answers \"seen this URL?\" in RAM. Never says no by mistake; says yes by mistake ~1% at 10 bits per URL. That 1% means we skip a few pages. Acceptable. (You know Bloom filters from GoRedis: say it.)" },
+    { name: "RocksDB / Cassandra KV", verdict: "yes", tag: "PICK", why: "Exact URL-seen store and per-URL crawl state, 10B+ rows, write-heavy, sharded by key. No joins, no transactions needed." },
+    { name: "Object store (S3)", verdict: "yes", tag: "PICK", why: "Raw HTML: immutable, huge, cheap, written once, read by the indexer. The perfect object-store workload." },
+    { name: "Kafka", verdict: "side", tag: "HANDOFF", why: "<code>PageCrawled</code> events to the indexer and ranking. Also durable backing for frontier queues." },
+    { name: "Redis", verdict: "side", tag: "CACHE", why: "robots.txt (1 day TTL) and DNS answers, shared by the fetchers on a node." },
+    { name: "Postgres", verdict: "no", tag: "NO", why: "10B URL rows with 40K writes/s and no need for transactions. You'd pay for ACID you never use and shard it by hand anyway." },
+  ],
+  tables: [
+    { name: "url_seen", store: "KV", short: "have we seen it?", purpose: "One row per <b>normalized</b> URL. The exact answer behind the Bloom filter, plus what we learned last time.",
+      cols: [["url_hash", "BYTES(16)", "hash of the normalized URL", "PK"], ["url", "TEXT", ""], ["status", "ENUM", "QUEUED · FETCHED · DEAD · BLOCKED"], ["last_fetched", "TIMESTAMP", ""], ["etag", "TEXT", "for If-None-Match next time"], ["content_hash", "BYTES(8)", "spot duplicate pages under different URLs"]],
+      rows: [["url", "status", "last_fetched", "etag"], ["cricnews.in/ipl-final", "FETCHED", "10:00:05", "\"a91f\""], ["cricnews.in/old", "DEAD", "09:12:00", ""]],
+      note: "Shard by <code>url_hash</code>. Eventually consistent on purpose: a race costs one extra fetch, not wrong data." },
+    { name: "host_queue", store: "Frontier", short: "what's next per host", purpose: "One queue per host, owned by one frontier node (chosen by host hash). At most one URL from it is in flight.",
+      cols: [["host", "TEXT", "", "PK"], ["urls", "PRIORITY QUEUE", "by importance × staleness"], ["next_allowed_at", "TIMESTAMP", "last fetch + Crawl-delay"], ["in_flight", "url + lease", "lease expires in 60s if the fetcher dies"], ["page_budget", "INT", "caps traps like infinite calendars"]],
+      rows: [["host", "queued", "next_allowed", "in_flight"], ["cricnews.in", "2", "10:00:05", "none"], ["docs.site.org", "9,410", "10:00:01", "/api/v2"]],
+      note: "Hot queue heads in RAM, tails spilled to disk. A min-heap of hosts by <code>next_allowed_at</code> tells the node which host is ready next." },
+    { name: "robots:{host}", store: "Redis", short: "what we may fetch", purpose: "Parsed robots.txt per host, refreshed daily.",
+      cols: [["key", "robots:cricnews.in", ""], ["value", "allow/disallow rules + Crawl-delay", ""], ["TTL", "24h", ""]],
+      note: "If robots.txt returns 5xx, treat the host as <b>disallow all</b> for now. Safe default." },
+    { name: "dns:{host}", store: "Redis", short: "where the host lives", purpose: "Cached IP for each host, so 40K fetches/s don't become 40K DNS queries/s.",
+      cols: [["key", "dns:cricnews.in", ""], ["value", "104.21.7.9", ""], ["TTL", "DNS TTL (≥ 5 min)", "serve stale if the resolver is down"]] },
+    { name: "pages/{url_hash}/{ts}", store: "S3", short: "the content", purpose: "Raw HTML, gzipped, immutable. One object per fetch.",
+      cols: [["key", "pages/9f2c/1760176805", "", "PK"], ["body", "gzip HTML", "~40 KB after compression"], ["meta", "status, headers, fetched_at", ""]],
+      note: "Lifecycle rule: keep the last 3 versions, move older ones to cold storage." },
+  ],
+});
+
+/* ───── journey ───── */
+const SN = "🌸 URL-seen", F = "🗺️ Frontier", D = "📖 DNS cache", RB = "🤖 robots cache", W = "🌐 cricnews.in", O = "🗄️ Object store", K = "📮 Kafka";
+SD.journey(document.getElementById("journey"), {
+  key: "web-crawler",
+  hops: [
+    { id: "extract", icon: "🔗", name: "Link extractor", sub: "finds new URLs", type: "workers", about: {
+        what: "Parses each fetched page and pulls out every link. Those links flow back into the frontier. <b>The loop closes here.</b>",
+        why: "This is how a crawler discovers the web: every page points to more pages.",
+        fails: "Traps: a calendar with a \"next day\" link forever. Per-host page budgets and URL length caps stop it.",
+        analogy: "Reading a book's bibliography to find the next books to read." } },
+    { id: "norm", icon: "🧹", name: "Normalizer", sub: "one page, one URL", type: "service", about: {
+        what: "Rewrites URLs into one standard form: lowercase host, drop <code>#fragment</code> and <code>utm_</code> tracking params, sort query params.",
+        why: "<code>Example.com/</code>, <code>example.com/index.html</code> and <code>example.com/?utm_source=x</code> are the same page. Skip this and you crawl the web 4 times.",
+        fails: "Pure function, no state. If it's buggy, duplicates slip through and cost bandwidth, not correctness.",
+        analogy: "Writing every address the same way before checking if you've already sent a letter there." } },
+    { id: "seen", icon: "🌸", name: "URL-seen", sub: "Bloom + KV", type: "cache", about: {
+        what: "A <b>Bloom filter</b> in RAM answers \"definitely new\" or \"maybe seen\". Only \"maybe\" checks the exact KV store.",
+        why: "Every discovered link hits this check, hundreds of thousands a second. The Bloom filter absorbs nearly all of them for a few bits per URL.",
+        fails: "KV down: let the URL through. Worst case we fetch a page twice. Wasted bandwidth, not corruption.",
+        analogy: "A bouncer who knows every face he's never seen. When he's unsure, he checks the guest book." } },
+    { id: "frontier", icon: "🗺️", name: "Frontier", sub: "per-host queues", type: "queue", about: {
+        what: "<b>The core component.</b> One queue per host, sharded by host hash. It hands out one URL per host at a time, by priority, after the host's delay.",
+        why: "Politeness by construction: only one node owns a host, so no two fetchers can hit it at once. Priority means news homepages beat stale docs.",
+        fails: "A shard dies: its hosts pause (nobody else may touch them anyway), another node takes the range from a checkpoint and resumes.",
+        analogy: "A receptionist with one line per doctor, sending in one patient at a time." } },
+    { id: "robots", icon: "🤖", name: "robots cache", sub: "may we?", type: "cache", about: {
+        what: "Each host's robots.txt, fetched once a day and cached. Says which paths are off limits and how long to wait between requests.",
+        why: "Legal hygiene and politeness. Ignore it and the site bans your whole IP range.",
+        fails: "robots.txt returns 5xx: treat the host as <b>disallow all</b> until it answers. Safe default.",
+        analogy: "The \"staff only\" signs on doors. You read them before walking in." } },
+    { id: "dns", icon: "📖", name: "DNS cache", sub: "host → IP", type: "cache", about: {
+        what: "Turns <code>cricnews.in</code> into an IP. Cached on each node with a local resolver.",
+        why: "40K fetches/s means 40K DNS lookups/s uncached. That's <b>the quiet bottleneck</b> nobody draws.",
+        fails: "Resolver slow or down: serve the stale cached IP, try the backup resolver.",
+        analogy: "Your phone's contacts. You don't call directory enquiries every time." } },
+    { id: "fetch", icon: "🕷️", name: "Fetcher", sub: "async GET", type: "workers", about: {
+        what: "Async workers, 10K+ open connections per node. Each GET has a 10s timeout, a 10 MB size cap and at most 5 redirects.",
+        why: "Crawling is 99% waiting on the network. One thread per request gives ~100 per node; an event loop (Go goroutines, epoll) gives 10K+.",
+        fails: "A fetcher dies mid-download: its <b>lease</b> on the URL expires and the frontier hands it to another fetcher.",
+        analogy: "One waiter with 10,000 tables, never standing still waiting for one kitchen." } },
+    { id: "site", icon: "🌐", name: "cricnews.in", sub: "someone's server", type: "special", about: {
+        what: "The website. Not ours. It can be slow, down, angry or gone.",
+        why: "Every rule in this design exists to be a good guest here. A banned host is data you never get.",
+        fails: "503: retry later with jitter. 404: mark dead. 403/429: back off hard, cut its budget.",
+        analogy: "Someone else's house. Knock once, wait, leave if they say go away." } },
+    { id: "store", icon: "🗄️", name: "Object store", sub: "raw HTML", type: "db", about: {
+        what: "Stores each fetched page, gzipped, as an immutable object.",
+        why: "Huge, cheap, written once, read by the indexer later. No database needed.",
+        fails: "Write fails: retry with backoff. The page sits in the fetcher's buffer until it's written.",
+        analogy: "A warehouse of photocopies, filed by address and date." } },
+    { id: "kafka", icon: "📮", name: "Kafka", sub: "handoff", type: "queue", about: {
+        what: "Publishes <code>PageCrawled{url, s3_key, status}</code>. The indexer, ranking and metrics read it.",
+        why: "Clean handoff. <b>The crawler produces the river; it doesn't build the lake.</b> Saying this boundary is a senior signal.",
+        fails: "Kafka down: the fetcher buffers events locally and retries. The page is already safe in S3.",
+        analogy: "Ringing a bell in the warehouse: \"new delivery, whoever handles it.\"" } },
+  ],
+  initial: {
+    [SN + " › cricnews.in/ipl-final"]: "never seen",
+    [F + " › queue cricnews.in"]: "2 URLs · next slot 10:00:05",
+    [RB + " › cricnews.in"]: "cached · Crawl-delay 5s",
+    [D + " › cricnews.in"]: "not cached",
+    [W + " › load from us"]: "idle",
+    [O + " › ipl-final page"]: "none",
+    [K + " › PageCrawled"]: "none",
+  },
+  happy: [
+    /*0*/ { hop: "extract", text: "Parsing a sports homepage, the extractor finds <code>HTTPS://CricNews.in/ipl-final?utm_source=tw#top</code>." },
+    /*1*/ { hop: "norm", text: "Normalize: lowercase host, drop <code>utm_source</code> and <code>#top</code> → <code>https://cricnews.in/ipl-final</code>." },
+    /*2*/ { hop: "seen", text: "Bloom filter: <b>definitely new</b> (a Bloom filter never says no by mistake). Add it to the Bloom filter and the KV.", set: { [SN + " › cricnews.in/ipl-final"]: "QUEUED" } },
+    /*3*/ { hop: "frontier", text: "hash(cricnews.in) → shard 7. Pushed into the host's queue. Priority: news homepage link, high.", set: { [F + " › queue cricnews.in"]: "3 URLs · ipl-final first" } },
+    /*4*/ { hop: "frontier", text: "Last hit on this host was 10:00:00, Crawl-delay 5s. At <b>10:00:05</b> the shard hands ipl-final to a fetcher, with a 60s lease.", set: { [F + " › queue cricnews.in"]: "2 URLs · in flight: ipl-final" } },
+    /*5*/ { hop: "robots", text: "robots cache: <code>/ipl-final</code> is allowed." },
+    /*6*/ { hop: "dns", text: "DNS cache miss → local resolver → <code>104.21.7.9</code>, cached for 5 min.", set: { [D + " › cricnews.in"]: "104.21.7.9 · 5 min" } },
+    /*7*/ { hop: "fetch", text: "Async GET with a 10s timeout, 10 MB cap, 5-redirect limit. The fetcher holds 10K other connections meanwhile." },
+    /*8*/ { hop: "site", text: "<b>200 OK</b>, 180 KB, <code>ETag: \"a91f\"</code>. Exactly one request from us.", set: { [W + " › load from us"]: "1 request (polite)" } },
+    /*9*/ { hop: "store", text: "Gzip and write to <code>pages/9f2c/1760176805</code>. Content hash is new, so it's not a mirror of another page.", set: { [O + " › ipl-final page"]: "saved · 42 KB gz" } },
+    /*10*/{ hop: "kafka", text: "Publish <code>PageCrawled</code>. The indexer will pick it up; not our job.", set: { [K + " › PageCrawled"]: "1 event" } },
+    /*11*/{ hop: "extract", text: "Parse the page: 120 links. Each one goes back through normalize → URL-seen → frontier. <b>The loop closes.</b>" },
+    /*12*/{ hop: "frontier", text: "Lease done. News page → recrawl in 15 min with <code>If-None-Match: \"a91f\"</code>. Unchanged = a tiny 304.", set: { [F + " › queue cricnews.in"]: "2 URLs · ipl-final due 10:20", [SN + " › cricnews.in/ipl-final"]: "FETCHED · etag a91f" } },
+  ],
+  failures: [
+    { id: "dupurls", hop: "norm", title: "Same page, four URLs", at: 1, resume: 2, steps: [
+      { hop: "norm", kind: "bad", text: "Without normalizing, <code>CricNews.in/ipl-final</code>, <code>…?utm_source=tw</code>, <code>…#top</code> and <code>www.cricnews.in/…</code> all look new. <b>4 fetches of one page.</b>" },
+      { hop: "norm", kind: "fix", text: "Normalize first, check second. All four become one URL." },
+      { hop: "store", kind: "info", text: "Backup: the content hash at store time catches mirrors that normalization can't ↓" },
+    ]},
+    { id: "bloomfp", hop: "seen", title: "Bloom false positive", at: 2, resume: 3, steps: [
+      { hop: "seen", kind: "bad", text: "The Bloom filter says <b>\"maybe seen\"</b>. Some other URLs happen to set the same bits." },
+      { hop: "seen", kind: "retry", text: "\"Maybe\" means ask the exact KV store: <code>GET url_hash</code> → not found." },
+      { hop: "seen", kind: "fix", text: "It's new after all. Add it and carry on. (If we skipped the KV check, we'd miss ~1% of pages.)", set: { [SN + " › cricnews.in/ipl-final"]: "QUEUED" } },
+    ]},
+    { id: "kvdown", hop: "seen", title: "URL-seen KV node down", at: 2, resume: 3, steps: [
+      { hop: "seen", kind: "bad", text: "The KV shard for this URL is down.", set: { "down:seen": true } },
+      { hop: "seen", kind: "info", text: "<b>Eventually consistent on purpose.</b> Let the URL through. Worst case is one duplicate fetch." },
+      { hop: "seen", kind: "fix", text: "The write is queued and replayed when the replica takes over seconds later.", set: { "down:seen": false, [SN + " › cricnews.in/ipl-final"]: "QUEUED" } },
+    ]},
+    { id: "sharddown", hop: "frontier", title: "Frontier shard dies", at: 3, resume: 3, steps: [
+      { hop: "frontier", kind: "bad", text: "Shard 7 crashes. All its hosts, cricnews.in included, stop being crawled.", set: { "down:frontier": true } },
+      { hop: "frontier", kind: "info", text: "Nobody else may touch these hosts, so <b>no politeness rule breaks</b>. They're just paused." },
+      { hop: "frontier", kind: "retry", text: "The hash ring gives shard 7's range to a standby. It reloads queues from the last checkpoint." },
+      { hop: "frontier", kind: "fix", text: "Back in ~1 min. Cost: those hosts are a bit less fresh. Nothing is wrong ↓", set: { "down:frontier": false } },
+    ]},
+    { id: "backlog", hop: "frontier", title: "Frontier backlog explodes", at: 4, resume: 4, steps: [
+      { hop: "frontier", kind: "bad", text: "A huge site was just found: 500M new URLs today, but we fetch 40K/s. The queues keep growing." },
+      { hop: "frontier", kind: "info", text: "That's <b>backpressure, not an outage</b>. The frontier is the buffer." },
+      { hop: "frontier", kind: "fix", text: "Priority decides what waits: low-value URLs spill to disk. ipl-final is a news link, so it stays near the front ↓" },
+    ]},
+    { id: "robotsno", hop: "robots", title: "robots.txt says no", at: 5, steps: [
+      { hop: "robots", kind: "bad", text: "robots.txt now has <code>Disallow: /ipl-final</code>." },
+      { hop: "frontier", kind: "fix", text: "Don't fetch. Release the slot and mark the URL BLOCKED so we don't rediscover it.", set: { [F + " › queue cricnews.in"]: "2 URLs · next slot 10:00:05", [SN + " › cricnews.in/ipl-final"]: "BLOCKED (robots)" } },
+      { hop: "robots", kind: "info", text: "If robots.txt itself returned 5xx, we'd treat the host as disallow-all until it answers." },
+    ]},
+    { id: "dnsdown", hop: "dns", title: "DNS resolver down", at: 6, resume: 7, steps: [
+      { hop: "dns", kind: "bad", text: "The local resolver times out after 2s. 10K fetches on this node stall on lookups.", set: { "down:dns": true } },
+      { hop: "dns", kind: "retry", text: "Hosts with a cached IP use the <b>stale record</b>. For cricnews.in (no cache) try the backup resolver." },
+      { hop: "dns", kind: "fix", text: "Backup answers <code>104.21.7.9</code>. Cached. The local resolver restarts.", set: { "down:dns": false, [D + " › cricnews.in"]: "104.21.7.9 · 5 min" } },
+    ]},
+    { id: "fetchcrash", hop: "fetch", title: "Fetcher crashes mid-download", at: 7, resume: 7, steps: [
+      { hop: "fetch", kind: "bad", text: "The fetcher node runs out of memory and dies mid-download.", set: { "down:fetch": true } },
+      { hop: "frontier", kind: "retry", text: "No reply within the <b>60s lease</b>. The shard puts ipl-final back at the front of its host queue.", set: { [F + " › queue cricnews.in"]: "3 URLs · ipl-final first" } },
+      { hop: "frontier", kind: "fix", text: "At the next allowed slot it goes to a healthy fetcher, with a new lease.", set: { "down:fetch": false, [F + " › queue cricnews.in"]: "2 URLs · in flight: ipl-final" } },
+    ]},
+    { id: "site503", hop: "site", title: "Site is overloaded (503)", at: 8, resume: 9, steps: [
+      { hop: "site", kind: "bad", text: "cricnews.in returns <b>503</b>. Final-day traffic.", set: { "down:site": true, [W + " › load from us"]: "1 request → 503" } },
+      { hop: "frontier", kind: "info", text: "503 and timeouts are <b>retryable</b>. 404 and NXDOMAIN are not." },
+      { hop: "frontier", kind: "retry", text: "Double the host delay (5s → 10s), requeue in 1 min with jitter. Don't pile onto a struggling site." },
+      { hop: "site", kind: "fix", text: "Retry: <b>200 OK</b>. Delay eases back to 5s.", set: { "down:site": false, [W + " › load from us"]: "2 requests (polite)" } },
+    ]},
+    { id: "site404", hop: "site", title: "Page is gone (404)", at: 8, steps: [
+      { hop: "site", kind: "bad", text: "<b>404 Not Found.</b> The article was removed.", set: { [W + " › load from us"]: "1 request → 404" } },
+      { hop: "seen", kind: "fix", text: "Permanent: mark it DEAD. <b>No retry.</b> Retrying a 404 is wasted politeness.", set: { [SN + " › cricnews.in/ipl-final"]: "DEAD (404)" } },
+      { hop: "frontier", kind: "info", text: "Slot released. The next URL for this host waits for its delay as usual.", set: { [F + " › queue cricnews.in"]: "2 URLs · next slot 10:00:10" } },
+    ]},
+    { id: "storefail", hop: "store", title: "Object store write fails", at: 9, resume: 10, steps: [
+      { hop: "store", kind: "bad", text: "S3 returns 503 Slow Down for this prefix.", set: { "down:store": true } },
+      { hop: "store", kind: "retry", text: "The fetcher keeps the page in memory and retries with exponential backoff + jitter." },
+      { hop: "store", kind: "fix", text: "Written on the 2nd try. Hash-prefixed keys spread load across partitions.", set: { "down:store": false, [O + " › ipl-final page"]: "saved · 42 KB gz" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka down", at: 10, resume: 11, steps: [
+      { hop: "kafka", kind: "bad", text: "Kafka is unreachable. <code>PageCrawled</code> can't be published.", set: { "down:kafka": true } },
+      { hop: "store", kind: "info", text: "The page is already safe in S3. Only the notice to the indexer is late." },
+      { hop: "kafka", kind: "retry", text: "Buffer events on local disk, retry with backoff." },
+      { hop: "kafka", kind: "fix", text: "Published. The indexer skips repeats by <code>s3_key</code>.", set: { "down:kafka": false, [K + " › PageCrawled"]: "1 event" } },
+    ]},
+    { id: "trap", hop: "extract", title: "Calendar trap (infinite URLs)", at: 11, resume: 12, steps: [
+      { hop: "extract", kind: "bad", text: "The page links <code>/calendar/2026/10/12</code>, which links <code>/10/13</code>, which links… <b>forever.</b> Every one is \"new\"." },
+      { hop: "frontier", kind: "fix", text: "Defences: <b>per-host page budget</b>, max URL length, max query params, and a pattern check that spots one path template with endless values." },
+      { hop: "frontier", kind: "info", text: "The calendar gets 50 pages, then stops. The rest of cricnews.in is unaffected ↓" },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "cricnews.in allows <b>one request every 5s</b>. Two fetchers are idle at the same instant and both want work from this host.",
+  lanes: { a: "🕷️ Fetcher A", b: "🕷️ Fetcher B" },
+  row: "host · cricnews.in", initial: { "in flight": "0", "next allowed": "10:00:05", lock: null },
+  strategies: [
+    { name: "One global FIFO, anyone takes", tag: "bad", steps: [
+      { lane: "a", text: "Pops <code>/ipl-final</code>", set: { "in flight": "1" } },
+      { lane: "b", text: "Pops <code>/scores</code>, same host" },
+      { lane: "a", text: "GET", set: { "in flight": "1" } },
+      { lane: "b", kind: "bad", text: "GET at the same moment", set: { "in flight": "2 😱" } },
+      { lane: "b", kind: "bad", text: "Site returns <b>429</b>, then bans our IP range" },
+    ], verdict: "💥 <b>Impolite.</b> Across 1,000 fetchers, a popular host gets hammered. Getting banned is worse than being slow." },
+    { name: "Redis lock per host", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET lock:cricnews.in A NX PX 5000</code> → OK", set: { lock: "A", "in flight": "1" } },
+      { lane: "b", kind: "retry", text: "<code>SET … NX</code> → nil. Pick another host" },
+      { lane: "a", kind: "ok", text: "GET, done. Lock expires after 5s", set: { lock: null, "in flight": "0", "next allowed": "10:00:10" } },
+    ], verdict: "✅ Polite, but a <b>Redis round trip per fetch</b> at 40K/s, and if A stalls past the lock TTL, B can sneak in." },
+    { name: "Host-hash sharded frontier", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Asks shard 7 (owner of cricnews.in) → gets <code>/ipl-final</code>", set: { "in flight": "1" } },
+      { lane: "b", kind: "ok", text: "Asks shard 7 → host busy, gets <code>docs.site.org/x</code> instead" },
+      { lane: "a", kind: "ok", text: "GET, done. Shard sets next slot", set: { "in flight": "0", "next allowed": "10:00:10" } },
+    ], verdict: "🏆 <b>One owner per host</b>, so there's nothing to race. No locks, no coordination. Same idea as one lock per account in payments." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Two extractors parse two different pages at the same instant. Both find a link to <b>cricnews.in/ipl-final</b>.",
+  lanes: { a: "🔗 Extractor 1", b: "🔗 Extractor 2" },
+  row: "url_seen · cricnews.in/ipl-final", initial: { seen: "no", fetches: "0" },
+  strategies: [
+    { name: "Check, then add", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET</code> → not seen" },
+      { lane: "b", text: "<code>GET</code> → not seen" },
+      { lane: "a", text: "Add + enqueue", set: { seen: "yes", fetches: "1" } },
+      { lane: "b", kind: "bad", text: "Add + enqueue again", set: { fetches: "2" } },
+    ], verdict: "⚠️ <b>Duplicate fetch.</b> Not corruption, just waste. At scale, a few percent of bandwidth thrown away." },
+    { name: "Global lock on URL-seen", tag: "bad", steps: [
+      { lane: "a", text: "Takes the dedup lock", set: { seen: "checking" } },
+      { lane: "b", kind: "retry", text: "Waits ⏳ (so do 100K other links/s)" },
+      { lane: "a", kind: "ok", text: "Add + enqueue, unlock", set: { seen: "yes", fetches: "1" } },
+      { lane: "b", kind: "ok", text: "Sees it, skips" },
+    ], verdict: "💥 Correct, but it puts <b>a coordination point on the hottest path</b> to save a little bandwidth. Bad trade." },
+    { name: "Atomic put-if-absent", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>PUT IF NOT EXISTS</code> → created", set: { seen: "yes", fetches: "1" } },
+      { lane: "b", kind: "ok", text: "<code>PUT IF NOT EXISTS</code> → exists. Skip" },
+    ], verdict: "✅ Exact, one round trip, no lock held. Still a network call per link." },
+    { name: "Route by host, dedupe at the owner", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Sends the link to shard 7 (owner of cricnews.in)" },
+      { lane: "b", kind: "ok", text: "Sends the link to shard 7 too" },
+      { lane: "a", kind: "ok", text: "Shard 7 handles them one by one: first is new → enqueue", set: { seen: "yes", fetches: "1" } },
+      { lane: "b", kind: "ok", text: "Second is in its local Bloom → skip" },
+    ], verdict: "🏆 The shard that owns the host also owns its dedup, <b>single-threaded and local</b>. The race disappears. The shared KV only backs it up." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🧹 URL dedup", bad: "Compare raw URL strings. The same page under 4 URLs gets crawled 4 times.", good: "Normalize, then an exact KV lookup per link.", great: "<b>Normalize → Bloom filter → KV</b> only on \"maybe\". Plus a content hash at store time to catch mirrors." },
+  { name: "📅 Infinite spaces", bad: "Follow every link. A calendar fills the frontier forever.", good: "Cap URL length and query-param count.", great: "Caps + <b>per-host page budgets</b> + spotting one path template with endless values. Name the calendar trap unprompted." },
+  { name: "🔄 Freshness", bad: "Recrawl everything every 30 days, full download.", good: "Page-type budgets: news every few minutes, docs monthly.", great: "<b>Adapt to observed change rate</b> and use conditional GETs (ETag): unchanged pages cost a 304. It's a scheduling problem." },
+  { name: "🌦️ Retries", bad: "Retry everything immediately. You DDoS a struggling site.", good: "Exponential backoff.", great: "<b>Classify</b>: 503/timeout → backoff + jitter; 404/NXDOMAIN → drop; 403/429 → cut budget, eventually stop. Retries are politeness too." },
+  { name: "🕷️ Fetch model", bad: "One thread per request: ~100 connections per node.", good: "Bigger thread pools. Memory runs out first.", great: "<b>Async event loop</b> (Go goroutines, epoll): 10K+ per node. Crawling is 99% waiting." },
+  { name: "🖥️ JS pages", bad: "Render every page in a headless browser. 100× the cost.", good: "Never render. Miss content on modern sites.", great: "<b>Classify first</b>, render only pages that need it, with a fixed render budget." },
+]);
+</script>
+</body>
+</html>

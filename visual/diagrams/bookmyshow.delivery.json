@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "1b784ffc-4db4-48d4-9300-d6f3c0883f28",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-bookmyshow-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/bookmyshow.html",
+  "specification": {
+    "sha256": "3015bb7b05f72cea6b514337e4ca4f1ec7bb08860dece58d0c9f2b0b6cf81415",
+    "bytes": 7810
+  },
+  "artifact": {
+    "sha256": "17e5d9c5710d55085840d8cb41ad7e30a046314acad83acd7a4f9c77c2e97f48",
+    "bytes": 832622
+  }
+}

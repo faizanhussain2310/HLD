@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Uber: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🚕 Uber</div>
+  <a class="notes" href="uber-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Asha taps Request.<br>A car is hers in 3 seconds.</h1>
+  <p>Two planes: a <b>river of GPS pings</b> you can afford to lose, and a <b>trip</b> you must get exactly right.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>geo-index + matching</b></span><span class="pill">🧭 pairs with: zomato · hotstar</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Request a ride, get a nearby driver fast, track the trip, pay."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🧍">Rider requests a ride with pickup + drop</li><li data-i="🎯">Match a nearby driver; driver accepts or declines</li><li data-i="📍">Live car position + ETA</li><li data-i="💳">Fare + charge at the end</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡"><b>Match in under 3s</b> or riders leave</li><li data-i="🌊">Take <b>~1.25M pings/s</b> without falling over</li><li data-i="🚫">One driver, one trip: <b>never double-assign</b></li><li data-i="💰">Money path is exact; car icons can be 2s stale</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="👥">Pooling, ride tiers</li><li data-i="🗺️">Maps / routing engine (we call it)</li><li data-i="🪪">Driver onboarding, KYC</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Does the rider pick the driver?</div><div class="b"><b>No, we assign.</b> Letting riders pick is the flash-sale race: two buyers, one item.</div></div></div>
+    <div class="flip"><div><div class="f">How often do drivers send GPS?</div><div class="b">Every <b>4s</b> while online. A lost ping is fine: the next one is 4s away.</div></div></div>
+    <div class="flip"><div><div class="f">Nearest driver, or best overall?</div><div class="b"><b>Batch</b> requests for ~2s and solve the assignment. 15–20% better ETAs than nearest-first.</div></div></div>
+    <div class="flip"><div><div class="f">How stale can the car icon be?</div><div class="b">2–5s is fine. The <b>fare charge</b> is the one place that must be exact.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the pings, not the trips</h2>
+  <p class="sub">Drag the sliders. Trips are tiny. The red cards are the GPS river.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    5M drivers pinging every 4s is <b>~1.25M writes/s</b>, about <b>100× the trip rate</b>. That one number forces Kafka in front, an in-memory geo-index, and sharding by city. Trips at ~350/s fit in plain Postgres.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: two kinds of data, two homes</h2>
+  <p class="sub">"Where is everyone now" is hot, huge and losable: keep it in memory. Trips and money are small and must be right: keep them in Postgres. That split gives <b>3 Postgres tables + 2 Redis keys + 1 Kafka topic</b>, nothing more.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/uber.html" title="uber architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/uber.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one ride, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn it and break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two requests, one driver</h2>
+  <p class="sub">Step tick by tick and watch the row in the middle. Same race each time; only the write changes.</p>
+  <span class="k">Race 1: two riders grab the same driver</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: a late Accept vs the re-offer</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🌊</span><b>Two planes</b>: 1.25M losable pings/s vs ~350 trips/s that must be right.</div>
+    <div><span>📮</span><b>Kafka in front</b> of the geo-index soaks bursts and replays after a crash.</div>
+    <div><span>🗺️</span><b>Redis GEO / H3</b> is a cache of the present. Lost? It refills in one ping cycle.</div>
+    <div><span>🎯</span><b>One dispatcher per city</b>, batching ~2s of requests into one assignment.</div>
+    <div><span>⚔️</span><b>CAS everywhere</b>: driver FREE→OFFERED in Redis, trip REQUESTED→ASSIGNED in Postgres.</div>
+    <div><span>💳</span><b>Fare charge</b> is the payments machinery: one key per trip, status check on timeout, recon.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Two planes. Driver pings go through Kafka into a Redis geo-index sharded by city; it's a cache of the present, so losing it costs one ping cycle. Ride requests go to one dispatcher per city that batches for two seconds and offers each driver with a compare-and-set, so nobody is double-assigned. The trip is a state machine in Postgres with conditional updates, and the fare is charged once with an idempotency key and reconciled."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "drv", label: "Drivers online at peak", min: 500e3, max: 10e6, step: 500e3, value: 5e6, fmt },
+    { id: "ping", label: "Seconds between GPS pings", min: 2, max: 10, step: 1, value: 4, fmt: x => x + "s" },
+    { id: "trips", label: "Trips per day", min: 1e6, max: 50e6, step: 1e6, value: 10e6, fmt },
+    { id: "peak", label: "Peak multiplier (rain, office rush)", min: 2, max: 6, step: 1, value: 3, fmt: x => x + "×" },
+    { id: "city", label: "Share of drivers in the busiest city", min: 2, max: 30, step: 1, value: 10, fmt: x => x + "%" },
+  ],
+  compute: v => {
+    const pings = v.drv / v.ping, tps = v.trips / 86400 * v.peak, hotCity = pings * v.city / 100;
+    return [
+      { v: fmt(pings) + "/s", l: "location writes", h: "Kafka absorbs it; one Redis node does ~100–200K/s", pct: pings / 20000, hot: pings > 200000 },
+      { v: fmt(hotCity) + "/s", l: "GEOADDs in the busiest city", h: hotCity > 100000 ? "🔥 too much for one Redis shard → split the city into H3 cells" : "one shard per city is fine", pct: hotCity / 2000, hot: hotCity > 100000 },
+      { v: fmt(tps) + "/s", l: "peak trip requests", h: "small: one Postgres primary is plenty", pct: tps / 100 },
+      { v: Math.round(pings / tps) + " : 1", l: "pings : trips", h: "why the two planes are drawn apart" },
+      { v: bytes(pings * 100 * 86400), l: "ping history / day", h: "~100 B each, to a warehouse, async" },
+      { v: bytes(v.trips * 2000), l: "trip rows / day", h: "boring" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Redis GEO (or H3 cells)", verdict: "yes", tag: "PICK · GEO", why: "<code>GEOADD</code> per ping, <code>GEOSEARCH 400m</code> per request: sub-ms, in memory. The data is <b>only true for 4 seconds</b> anyway, so losing it is cheap. Shard by city." },
+    { name: "PostgreSQL", verdict: "yes", tag: "PICK · TRIPS", why: "Trips and payments are low volume (~350/s) and need transactions plus conditional updates for the state machine. Not everything needs a KV store." },
+    { name: "Kafka", verdict: "side", tag: "PING RIVER", why: "Sits in front of Redis to soak 1.25M writes/s, replay after a consumer crash, and feed surge, fraud and the warehouse from the same stream." },
+    { name: "PostGIS", verdict: "no", tag: "NO", why: "A disk-backed geo query per request on data that changes every 4s. Right tool for maps, wrong tool for \"who is near me <b>right now</b>\"." },
+    { name: "Cassandra", verdict: "side", tag: "HISTORY ONLY", why: "Fine for append-only ping history at huge volume. Never for trip state: last-write-wins would let two accepts both \"win\"." },
+  ],
+  tables: [
+    { name: "trips", store: "PG", short: "the state machine", purpose: "One row per ride request. Its PK <b>is</b> the client's idempotency key, so a double tap can't make two trips. Every status change is a <b>conditional update</b>.",
+      cols: [["trip_id", "VARCHAR(32)", "= key made by the rider app", "PK"], ["rider_id", "BIGINT", "", "FK"], ["driver_id", "BIGINT NULL", "set on ASSIGNED", "FK"], ["offer_id", "VARCHAR(16)", "the live offer; an accept must match it"], ["city", "TEXT", "shard / dispatcher key"], ["status", "ENUM", "REQUESTED → ASSIGNED → ARRIVING → IN_TRIP → COMPLETED | CANCELLED"], ["fare_quote", "INT", "paise, locked when requested", "CHECK"], ["surge", "NUMERIC(3,2)", "1.20"], ["created_at / updated_at", "TIMESTAMPTZ", ""]],
+      rows: [["trip_id", "rider", "driver", "status", "fare"], ["trip_9c2e", "asha", "ravi", "IN_TRIP", "24000"], ["trip_a17f", "ben", "NULL", "REQUESTED", "18000"]],
+      note: "Index <code>(status, created_at)</code> lets the sweeper find REQUESTED trips with no driver after 5s. Partial unique index <code>ON (driver_id) WHERE status IN ('ASSIGNED','ARRIVING','IN_TRIP')</code>: the DB itself refuses one driver on two live trips." },
+    { name: "drivers", store: "PG", short: "who the driver is", purpose: "Slow-changing profile: car, rating, city. <b>Not</b> live position or status; that lives in Redis.",
+      cols: [["driver_id", "BIGINT", "", "PK"], ["name", "TEXT", ""], ["vehicle_no", "TEXT", "KA01 AB 1234", "UNIQUE"], ["city", "TEXT", ""], ["rating", "NUMERIC(2,1)", ""]],
+      rows: [["driver_id", "name", "vehicle", "rating"], ["77", "ravi", "KA01 AB 1234", "4.9"], ["78", "priya", "KA03 MN 5678", "4.8"]],
+      note: "Tiny and read-heavy. Cache it next to the dispatcher." },
+    { name: "payments", store: "PG", short: "one charge per trip", purpose: "The fare charge. <code>trip_id</code> is UNIQUE, so the charge can be retried forever and still happen once. Same machinery as the UPI page.",
+      cols: [["payment_id", "BIGSERIAL", "", "PK"], ["trip_id", "VARCHAR(32)", "also the gateway idempotency key", "UNIQUE"], ["amount", "INT", "paise", "CHECK"], ["status", "ENUM", "PENDING → SUCCESS | FAILED"], ["created_at", "TIMESTAMPTZ", ""]],
+      rows: [["trip_id", "amount", "status"], ["trip_9c2e", "24000", "SUCCESS"]],
+      note: "Index <code>(status, created_at)</code> for the stuck-charge sweeper." },
+    { name: "geo:{city}", store: "Redis", short: "who is where, now", purpose: "A Redis GEO sorted set per city. <code>GEOADD geo:blr 77.64 12.97 ravi</code> on every ping; <code>GEOSEARCH … BYRADIUS 400 m</code> per request.",
+      cols: [["key", "geo:blr", "one per city (or per H3 cell when a city is too hot)"], ["member", "driver_id", ""], ["score", "geohash of lat/lng", "52-bit"]],
+      note: "Stale drivers are pruned by a sweep of last-ping time. If this key vanishes, it is full again within <b>one ping cycle</b> (~4s)." },
+    { name: "driver:{id}:state", store: "Redis", short: "FREE / OFFERED / ON_TRIP", purpose: "The live driver status that matching flips with a <b>Lua compare-and-set</b>: only FREE can become OFFERED. Offers carry a 10s TTL, so an ignored offer frees itself.",
+      cols: [["key", "driver:77:state", ""], ["value", "FREE | OFFERED:trip | ACCEPTING:trip | ON_TRIP:trip", ""], ["TTL", "10s on OFFERED, 60s on ACCEPTING", "self-healing"]],
+      note: "If Redis loses it, the next ping carries the app's own status and rebuilds it. The <b>trips table</b> is still the truth for who drives whom." },
+    { name: "location.pings", store: "Kafka", short: "the river", purpose: "Every GPS ping. Partitioned by city so one city's burst can't starve another. Consumers: geo-index writer, surge, fraud, warehouse.",
+      cols: [["key", "driver_id", "keeps one driver's pings in order"], ["value", "{lat, lng, status, ts}", "~100 B"], ["retention", "24h", "enough to replay after a crash"]],
+      note: "Trip events go on a separate, low-volume <code>trip.events</code> topic via an outbox." },
+  ],
+});
+
+/* ───── journey ───── */
+const R = "⚡ Redis", P = "🗄️ Postgres", K = "🌊 Kafka", RP = "🚗 Ravi's phone", AP = "📱 Asha's phone";
+SD.journey(document.getElementById("journey"), {
+  key: "uber",
+  hops: [
+    { id: "dapp", icon: "🚗", name: "Driver app", sub: "pings every 4s", type: "client", about: {
+        what: "Ravi's phone. While online it sends <b>(driver_id, lat, lng, status)</b> every 4 seconds, and it shows offers that he can accept or decline.",
+        why: "The driver is the moving inventory. The server can only match what it can see, so the phone keeps reporting where it is.",
+        fails: "Phone loses signal: pings stop, Ravi drops out of the geo-index, and matching simply skips him. Ignored offer: the 10s TTL frees him and the next driver gets it.",
+        analogy: "A taxi radio saying \"car 77, Koramangala, free\" every few seconds." } },
+    { id: "loc", icon: "📥", name: "Location Ingest", sub: "stateless intake", type: "service", about: {
+        what: "Many stateless pods behind a load balancer. They check the ping is sane (no teleporting) and drop it on Kafka. That's all.",
+        why: "1.25M tiny writes a second need a dumb, wide front door. Doing work here would make every ping slow.",
+        fails: "A pod dies: the LB sends the next ping to another pod. At worst one 4s ping is lost, which nobody notices.",
+        analogy: "A mail slot. It doesn't read the letters, it just takes them in fast." } },
+    { id: "kafka", icon: "🌊", name: "Kafka", sub: "the ping river", type: "queue", about: {
+        what: "A durable log of every ping, partitioned by city. Consumers read at their own pace: geo-index writer, surge, fraud, warehouse.",
+        why: "Bursts (rain, office rush) would crush Redis if it were the only intake. Kafka soaks the burst, and replays if a consumer crashes.",
+        fails: "A broker dies: a replica becomes leader in seconds. Consumers resume from their saved offset. Positions in Redis are a few seconds staler meanwhile.",
+        analogy: "A river with a dam: water piles up safely when the turbine downstream is slow." } },
+    { id: "geo", icon: "🗺️", name: "Redis GEO", sub: "who is near, now", type: "cache", about: {
+        what: "In-memory geo-index per city plus each driver's live state (FREE / OFFERED / ON_TRIP). Answers \"drivers within 400m\" in under a millisecond.",
+        why: "No disk database can answer \"who is near me right now\" 1,000s of times a second on data that changes every 4s. Uber open-sourced <b>H3</b> hexagons for this.",
+        fails: "Lost? It's a <b>cache of the present</b>: the next ping cycle refills it in ~4s. Requests wait a moment; nothing durable was lost.",
+        analogy: "A whiteboard of where every taxi is. Wipe it and the radio calls refill it within seconds." } },
+    { id: "rapp", icon: "📱", name: "Rider app", sub: "makes the trip key", type: "client", about: {
+        what: "Asha's phone. Shows the fare quote, makes a trip key the moment she taps Request, and shows the car moving after the match.",
+        why: "Only the client knows \"same tap again\" versus \"new ride\". The key stops a double tap from booking two cars.",
+        fails: "Network drops: it retries with the same key, or calls <code>GET /trips/K</code> on reopen. It can never create a second trip by accident.",
+        analogy: "A numbered ticket at a taxi stand. Show it twice, still one taxi." } },
+    { id: "match", icon: "🎯", name: "Dispatcher", sub: "one per city", type: "service", about: {
+        what: "Takes ride requests, asks the geo-index for nearby FREE drivers, <b>batches ~2s of requests</b>, solves who-gets-whom, and sends one offer per driver.",
+        why: "Nearest-first is greedy and wastes cars. Batching gives 15–20% better ETAs. <b>One dispatcher per city</b> means one writer per market, so fewer races.",
+        fails: "Pod dies: a standby grabs the city's lease in ~3s and re-reads REQUESTED trips from Postgres. No drivers near: widen the radius, then raise surge.",
+        analogy: "A taxi-stand marshal who looks at the whole queue before waving cars forward." } },
+    { id: "ws", icon: "📡", name: "Push gateway", sub: "websockets", type: "service", about: {
+        what: "Holds websocket connections to drivers (for offers) and to riders <b>with a live trip</b> (for car position and status).",
+        why: "Offers must reach a driver in ms, not on the next poll. Only riders with a trip get a socket, so we don't hold millions of idle ones.",
+        fails: "A node dies: phones reconnect to another node with backoff + jitter, then call <code>GET /trips/K</code> to catch up. The screen freezes for a second; the trip is fine.",
+        analogy: "A phone line to each car that's on a job." } },
+    { id: "trip", icon: "🗄️", name: "Trip Store", sub: "Postgres · the truth", type: "db", about: {
+        what: "The trips table: who rides with whom and what state the ride is in. Every change is <code>UPDATE … WHERE status = 'expected'</code>.",
+        why: "This is the record you settle disputes and charge money on. Low volume, must be right: a relational DB with transactions.",
+        fails: "Primary fails over in ~20s. Writes in flight roll back. Apps retry the same action (same trip key, same offer id) and the conditional update makes it safe.",
+        analogy: "The trip logbook in ink. Every line says \"was X, now Y\"." } },
+    { id: "fare", icon: "💳", name: "Fare + Charge", sub: "the money path", type: "service", about: {
+        what: "On COMPLETED it computes the final fare and charges Asha's card with key <code>trip_id</code>.",
+        why: "Everything else in Uber is allowed to be a bit stale. <b>Money is not.</b> So this one path uses the full payments toolkit: idempotency, status checks, recon.",
+        fails: "Gateway times out: we <b>don't know</b> if Asha was charged. Never charge with a new key; poll the status with the same key.",
+        analogy: "The meter printout. It must be right once, no matter how many times you press print." } },
+    { id: "recon", icon: "🧮", name: "Sweeper + Recon", sub: "the backstop", type: "workers", about: {
+        what: "Sweepers finish stuck things (REQUESTED with no driver, PENDING charges). Nightly recon matches our payments against the gateway file.",
+        why: "Every layer can fail in some rare way. This catches what slipped through.",
+        fails: "It's a batch job: if a run is missed, the next run catches up. Fixes are new rows (refunds, corrections), never edits.",
+        analogy: "Counting the cash drawer against the receipts at closing." } },
+  ],
+  initial: {
+    [RP + " › screen"]: "Online · idle",
+    [K + " › location.pings"]: "ping #811",
+    [R + " › geo:blr ravi"]: "Koramangala · 4s old",
+    [R + " › driver:ravi:state"]: "FREE",
+    [AP + " › screen"]: "Where to?",
+    [P + " › trips[T]"]: "empty",
+    [K + " › trip.events"]: "empty",
+    [P + " › payments[T]"]: "empty",
+  },
+  happy: [
+    /*0*/ { hop: "dapp", text: "Ravi is online and free. His phone sends a GPS ping, like every 4 seconds." },
+    /*1*/ { hop: "loc", text: "Ingest checks it's sane (no 50 km jump in 4s) and writes it to Kafka, partition <code>blr</code>.", set: { [K + " › location.pings"]: "ping #812" } },
+    /*2*/ { hop: "geo", text: "A consumer does <code>GEOADD geo:blr 77.64 12.97 ravi</code>. The index now says Ravi is 0s old.", set: { [R + " › geo:blr ravi"]: "Koramangala · fresh" } },
+    /*3*/ { hop: "rapp", text: "Asha sees <b>₹240 (1.2× surge)</b> and taps Request. The app makes key <code>T = trip_9c2e</code>.", set: { [AP + " › screen"]: "⏳ Finding a driver" } },
+    /*4*/ { hop: "trip", text: "<code>INSERT trips(T, REQUESTED, fare ₹240)</code>. The PK is T, so a double tap can't make a second trip.", set: { [P + " › trips[T]"]: "REQUESTED" } },
+    /*5*/ { hop: "match", text: "The Bengaluru dispatcher runs <code>GEOSEARCH 400m</code> → 3 free drivers. After the 2s batch, the best fit for Asha is <b>Ravi</b>." },
+    /*6*/ { hop: "geo", text: "Lua CAS: <code>if state == FREE then set OFFERED:T EX 10</code> → OK. No other request can grab Ravi now.", set: { [R + " › driver:ravi:state"]: "OFFERED:T (10s)" } },
+    /*7*/ { hop: "ws", text: "The offer is pushed down Ravi's websocket: \"Asha, 3 min away, ₹240\".", set: { [RP + " › screen"]: "🔔 Offer: Asha · 3 min" } },
+    /*8*/ { hop: "dapp", text: "Ravi taps <b>Accept</b> after 4s. State moves to ACCEPTING with a 60s TTL while we save it.", set: { [RP + " › screen"]: "⏳ Accepting…", [R + " › driver:ravi:state"]: "ACCEPTING:T" } },
+    /*9*/ { hop: "trip", text: "<code>UPDATE trips SET status='ASSIGNED', driver=ravi WHERE id=T AND status='REQUESTED'</code> → 1 row. An outbox row emits <code>trip.assigned</code>.", set: { [P + " › trips[T]"]: "ASSIGNED · ravi", [R + " › driver:ravi:state"]: "ON_TRIP:T", [K + " › trip.events"]: "trip.assigned", [RP + " › screen"]: "🧭 Navigate to Asha" } },
+    /*10*/{ hop: "ws", text: "Asha gets the push: <b>Ravi · KA01 AB 1234 · 3 min</b>. His pings, filtered to this trip, move the car on her map.", set: { [AP + " › screen"]: "🚗 Ravi · 3 min" } },
+    /*11*/{ hop: "trip", text: "Pickup, ride, drop. Each step is a conditional update: ARRIVING → IN_TRIP → <b>COMPLETED</b>. Ravi goes back to FREE.", set: { [P + " › trips[T]"]: "COMPLETED", [R + " › driver:ravi:state"]: "FREE", [K + " › trip.events"]: "assigned … completed", [AP + " › screen"]: "✓ Arrived · ₹240", [RP + " › screen"]: "Online · idle" } },
+    /*12*/{ hop: "fare", text: "Charge ₹240 with key <code>T</code>. Gateway says SUCCESS. Asha gets a receipt.", set: { [P + " › payments[T]"]: "₹240 SUCCESS" } },
+    /*13*/{ hop: "recon", text: "Overnight recon matches payments against the gateway file. ✓ <b>One trip, one driver, one charge.</b>" },
+  ],
+  failures: [
+    { id: "ingestdown", hop: "loc", title: "Ingest pod dies", at: 1, resume: 2, steps: [
+      { hop: "loc", kind: "bad", text: "The ingest pod handling Ravi's ping crashes. <b>This ping is lost.</b>", set: { "down:loc": true } },
+      { hop: "geo", kind: "info", text: "Harmless: Ravi's position in the index is just 4s older. Nobody can tell." },
+      { hop: "dapp", kind: "retry", text: "4s later the next ping goes out. The LB sends it to a healthy pod.", set: { "down:loc": false } },
+      { hop: "loc", kind: "fix", text: "Written to Kafka. <b>We never retry pings</b>; the next one is always fresher.", set: { [K + " › location.pings"]: "ping #812" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka broker dies", at: 2, resume: 2, steps: [
+      { hop: "kafka", kind: "bad", text: "The leader for partition <code>blr</code> dies. The geo writer stops getting pings.", set: { "down:kafka": true, [R + " › geo:blr ravi"]: "Koramangala · 9s old" } },
+      { hop: "match", kind: "info", text: "Matching keeps working on 9s-old positions. A bit less precise, never wrong about money." },
+      { hop: "kafka", kind: "retry", text: "A replica is elected leader in a few seconds. Producers retry to the new leader.", set: { "down:kafka": false } },
+      { hop: "geo", kind: "fix", text: "The consumer resumes from its saved offset and catches up ↓" },
+    ]},
+    { id: "geolost", hop: "geo", title: "Redis GEO node lost", at: 5, resume: 5, steps: [
+      { hop: "geo", kind: "bad", text: "The Redis node for Bengaluru dies. The index and driver states are <b>gone</b>.", set: { "down:geo": true, [R + " › geo:blr ravi"]: "empty", [R + " › driver:ravi:state"]: "lost" } },
+      { hop: "match", kind: "info", text: "Asha's trip is safe in Postgres as REQUESTED. The dispatcher holds it and keeps \"Finding a driver\" on screen." },
+      { hop: "geo", kind: "retry", text: "A replica is promoted. Ravi's next ping lands: <code>GEOADD</code> plus his status (FREE) from the ping itself.", set: { "down:geo": false, [R + " › geo:blr ravi"]: "Koramangala · fresh", [R + " › driver:ravi:state"]: "FREE" } },
+      { hop: "geo", kind: "fix", text: "Within <b>one ping cycle (~4s)</b> the city is back. It was a cache of the present; nothing durable was lost." },
+    ]},
+    { id: "doubletap", hop: "rapp", title: "Asha taps twice", at: 4, resume: 4, steps: [
+      { hop: "rapp", kind: "bad", text: "Slow network, Asha taps Request again. A <b>second request with the same key T</b> goes out." },
+      { hop: "trip", kind: "fix", text: "Only one <code>INSERT trips(T)</code> can win. The other hits the <b>PK</b> and gets back the same trip. One car, not two." },
+      { hop: "match", kind: "info", text: "The first request carries on ↓" },
+    ]},
+    { id: "nodriver", hop: "match", title: "No driver within 400m", at: 5, resume: 6, steps: [
+      { hop: "match", kind: "bad", text: "Lunch rush: <code>GEOSEARCH 400m</code> finds <b>0 free drivers</b>." },
+      { hop: "match", kind: "retry", text: "Widen the circle: 400m → 1 km → 2 km, one batch window each." },
+      { hop: "match", kind: "info", text: "The empty search also counts as demand for this zone, so surge rises and pulls more drivers online." },
+      { hop: "match", kind: "fix", text: "At 1 km: <b>Ravi</b> is the best fit. Offer him ↓" },
+    ]},
+    { id: "dispatchcrash", hop: "match", title: "Dispatcher crashes", at: 6, resume: 6, steps: [
+      { hop: "match", kind: "bad", text: "The Bengaluru dispatcher pod dies right after picking Ravi, <b>before</b> sending the offer.", set: { "down:match": true } },
+      { hop: "trip", kind: "info", text: "Nothing is lost: the trip is in Postgres as REQUESTED, and Ravi is still FREE in Redis." },
+      { hop: "match", kind: "retry", text: "The standby grabs the city's lease (~3s) and loads REQUESTED trips using the <code>(status, created_at)</code> index.", set: { "down:match": false } },
+      { hop: "match", kind: "fix", text: "It re-runs the batch and picks Ravi again ↓" },
+    ]},
+    { id: "ignored", hop: "dapp", title: "Ravi ignores the offer", at: 8, steps: [
+      { hop: "dapp", kind: "bad", text: "Phone in his pocket. <b>10 seconds pass</b> with no answer." },
+      { hop: "geo", kind: "info", text: "The OFFERED key expires on its own TTL. Ravi is FREE again; nobody had to clean up.", set: { [R + " › driver:ravi:state"]: "FREE", [RP + " › screen"]: "Online · idle" } },
+      { hop: "match", kind: "retry", text: "Re-offer to the next best driver, <b>Priya</b>, and skip Ravi for this trip." },
+      { hop: "ws", kind: "info", text: "Offer pushed to Priya. She accepts in 3s." },
+      { hop: "trip", kind: "fix", text: "<code>UPDATE … WHERE status='REQUESTED'</code> → 1 row. Asha gets Priya, 10s later than planned.", set: { [P + " › trips[T]"]: "ASSIGNED · priya", [K + " › trip.events"]: "trip.assigned (priya)", [AP + " › screen"]: "🚗 Priya · 4 min" } },
+    ]},
+    { id: "pgdown", hop: "trip", title: "Postgres fails over", at: 9, resume: 10, steps: [
+      { hop: "trip", kind: "bad", text: "The primary dies while saving Ravi's accept. <b>The write rolls back</b>: the trip is still REQUESTED.", set: { "down:trip": true } },
+      { hop: "geo", kind: "info", text: "Ravi stays ACCEPTING (60s TTL), so no one else can grab him while we retry." },
+      { hop: "dapp", kind: "retry", text: "The app retries Accept with the <b>same offer id</b>, backing off 1s, 2s, 4s." },
+      { hop: "trip", kind: "fix", text: "New primary is up (~20s). The conditional update hits 1 row. Outbox emits <code>trip.assigned</code>.", set: { "down:trip": false, [P + " › trips[T]"]: "ASSIGNED · ravi", [R + " › driver:ravi:state"]: "ON_TRIP:T", [K + " › trip.events"]: "trip.assigned", [RP + " › screen"]: "🧭 Navigate to Asha" } },
+    ]},
+    { id: "wsdrop", hop: "ws", title: "Websocket node dies", at: 10, resume: 11, steps: [
+      { hop: "ws", kind: "bad", text: "The gateway node holding Asha's socket dies. Her map freezes.", set: { "down:ws": true, [AP + " › screen"]: "⚠ Reconnecting…" } },
+      { hop: "rapp", kind: "retry", text: "The app reconnects to another node with backoff + jitter, so a whole node's users don't stampede at once.", set: { "down:ws": false } },
+      { hop: "trip", kind: "fix", text: "On reconnect it calls <code>GET /trips/T</code> → ASSIGNED, Ravi. The screen catches up.", set: { [AP + " › screen"]: "🚗 Ravi · 2 min" } },
+    ]},
+    { id: "chargetimeout", hop: "fare", title: "Charge times out (unknown)", at: 12, resume: 13, steps: [
+      { hop: "fare", kind: "bad", text: "The card gateway doesn't answer in 10s. <b>Was Asha charged? We don't know.</b>", set: { [P + " › payments[T]"]: "PENDING (unknown)" } },
+      { hop: "fare", kind: "info", text: "<b>Never charge again with a new key.</b> The ride is already COMPLETED, so Asha isn't blocked." },
+      { hop: "fare", kind: "retry", text: "Poll the gateway's status API with the same key T, with backoff. Reads are safe to repeat." },
+      { hop: "fare", kind: "fix", text: "Answer: charged once. Mark SUCCESS. (Still unknown by T+1 → recon decides.)", set: { [P + " › payments[T]"]: "₹240 SUCCESS" } },
+    ]},
+    { id: "reconmismatch", hop: "recon", title: "Recon finds a double charge", at: 13, steps: [
+      { hop: "recon", kind: "bad", text: "The gateway file shows <b>two ₹240 charges</b> for T (a retry bug on their side). We have one." },
+      { hop: "recon", kind: "fix", text: "Auto-refund the extra one and add a refund row. History is added to, never edited.", set: { [P + " › payments[T]"]: "₹240 SUCCESS + ₹240 refunded" } },
+      { hop: "recon", kind: "info", text: "Flag it for the payments team. This is the layer that catches what everything else missed." },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Ravi is the only free driver near a mall. <b>Asha</b> and <b>Ben</b> request at the same instant, and two dispatcher threads both pick Ravi. <b>Only one may get him.</b>",
+  lanes: { a: "🎯 Thread A: Asha's trip", b: "🎯 Thread B: Ben's trip" },
+  row: "driver:ravi:state (Redis)", initial: { state: "FREE", offered_to: "none" },
+  strategies: [
+    { name: "GET → check → SET", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET driver:ravi:state</code> → FREE" },
+      { lane: "b", text: "<code>GET driver:ravi:state</code> → FREE" },
+      { lane: "a", text: "FREE ✓ → <code>SET OFFERED:asha</code>", set: { state: "OFFERED", offered_to: "asha" } },
+      { lane: "b", kind: "bad", text: "FREE ✓ <b>(stale)</b> → <code>SET OFFERED:ben</code>", set: { offered_to: "ben" } },
+      { lane: "a", kind: "bad", text: "Pushes offer to Ravi for Asha" },
+      { lane: "b", kind: "bad", text: "Pushes offer to Ravi for Ben 😱" },
+    ], verdict: "💥 Ravi gets <b>two offers</b>. He accepts one; the other rider waits 10s for nothing. Check-then-set always has a gap." },
+    { name: "WATCH / MULTI", tag: "good", steps: [
+      { lane: "a", text: "<code>WATCH</code> key, <code>GET</code> → FREE" },
+      { lane: "b", text: "<code>WATCH</code> key, <code>GET</code> → FREE" },
+      { lane: "a", kind: "ok", text: "<code>MULTI SET OFFERED:asha EXEC</code> → OK", set: { state: "OFFERED", offered_to: "asha" } },
+      { lane: "b", kind: "bad", text: "<code>EXEC</code> → nil (key changed)" },
+      { lane: "b", kind: "retry", text: "Retry: GET → OFFERED → pick next driver" },
+    ], verdict: "✅ Correct (optimistic locking). Two round trips per try, and at rush hour many threads retry on the same few drivers." },
+    { name: "Lua compare-and-set", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>EVAL: if GET == FREE then SET OFFERED:asha EX 10</code> → 1", set: { state: "OFFERED", offered_to: "asha" } },
+      { lane: "b", kind: "ok", text: "Same script → 0. Ravi taken; try the next driver." },
+    ], verdict: "✅ One atomic step in Redis, one round trip, and the 10s TTL frees Ravi if he ignores it. Correct, but threads still collide and waste work." },
+    { name: "One dispatcher per city + CAS", tag: "great", steps: [
+      { lane: "a", text: "Both requests land in Bengaluru's <b>single</b> dispatcher's 2s batch" },
+      { lane: "b", text: "Batch sees: 2 riders, 1 free driver near the mall" },
+      { lane: "a", kind: "ok", text: "Assignment solver: Ravi → Asha (shorter total ETA). Lua CAS → 1", set: { state: "OFFERED", offered_to: "asha" } },
+      { lane: "b", kind: "ok", text: "Ben → Priya, 900m away. No collision ever happened." },
+    ], verdict: "🏆 <b>Batching turns the race into an optimization.</b> One writer per city, CAS kept as the safety net for failover moments when two dispatchers briefly overlap." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Ravi's offer for trip T expired at 10s, so the dispatcher re-offered it to Priya. Then Ravi taps Accept <b>late</b>, at the same moment Priya taps Accept.",
+  lanes: { a: "🚗 Ravi: late accept", b: "🚗 Priya: accept" },
+  row: "trips WHERE id = T (Postgres)", initial: { status: "REQUESTED", driver: "NULL", lock: null },
+  strategies: [
+    { name: "Blind UPDATE", tag: "bad", steps: [
+      { lane: "a", text: "<code>UPDATE trips SET driver=ravi, status=ASSIGNED WHERE id=T</code>", set: { status: "ASSIGNED", driver: "ravi" } },
+      { lane: "b", kind: "bad", text: "<code>UPDATE trips SET driver=priya, status=ASSIGNED WHERE id=T</code>", set: { driver: "priya" } },
+      { lane: "a", kind: "bad", text: "Ravi's app got \"OK\" and drives to Asha 😱" },
+    ], verdict: "💥 Two drivers think they own the ride. The last write silently wins; Ravi wastes a trip across town." },
+    { name: "SELECT … FOR UPDATE", tag: "good", steps: [
+      { lane: "a", text: "Lock row → REQUESTED", set: { lock: "ravi" } },
+      { lane: "b", kind: "retry", text: "Lock row → ⏳ waits" },
+      { lane: "a", kind: "ok", text: "Still REQUESTED → set ravi, COMMIT", set: { status: "ASSIGNED", driver: "ravi", lock: null } },
+      { lane: "b", kind: "ok", text: "Gets lock → sees ASSIGNED → \"Ride taken\"" },
+    ], verdict: "✅ Exactly one wins. But the <b>wrong</b> one did: Ravi's offer had expired. You also need to check the offer is still his." },
+    { name: "CAS on status + offer id", tag: "great", steps: [
+      { lane: "a", kind: "bad", text: "<code>UPDATE … WHERE id=T AND status='REQUESTED' AND offer_id=o1</code> → <b>0 rows</b> (live offer is o2)" },
+      { lane: "b", kind: "ok", text: "<code>UPDATE … WHERE id=T AND status='REQUESTED' AND offer_id=o2</code> → 1 row", set: { status: "ASSIGNED", driver: "priya" } },
+      { lane: "a", kind: "ok", text: "Ravi's app: \"Offer expired\". He's FREE for the next one." },
+    ], verdict: "🏆 One statement checks and writes. The current offer id makes <b>expired offers lose by construction</b>. Add a unique index on live driver trips as the last wall." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🗺️ Near me", bad: "<code>SELECT … ORDER BY distance</code> over every driver. A full scan per request.", good: "PostGIS with a spatial index. Correct, but disk-bound on data that changes every 4s.", great: "<b>Redis GEO or H3 cells</b> in memory, sharded by city. Sub-ms, and rebuilt by the ping stream." },
+  { name: "🎯 Matching", bad: "Nearest driver first. Two riders get the same driver; a decline wastes 10s.", good: "Lua CAS on driver state + 10s offer TTL with auto re-offer. No double offers.", great: "<b>One dispatcher per city, 2s batch</b>, solve the assignment. 15–20% better ETAs; CAS stays as the safety net." },
+  { name: "🌊 1.25M pings/s", bad: "Write every ping to Postgres. It falls over in minutes.", good: "Write straight to Redis. Fast, but bursts and consumer crashes hurt.", great: "<b>Kafka → geo writer → Redis</b>, history to a warehouse async. Stream, then snapshot, like Hotstar's live counts." },
+  { name: "📈 Surge", bad: "Fixed prices. At rush hour, nobody gets a car.", good: "Manual surge per city. Too coarse and too slow.", great: "Per-zone <b>demand ÷ supply</b> from the same streams. Price up → fewer requests and more drivers. It clears the market." },
+  { name: "💳 Fare charge", bad: "Charge on COMPLETED, retry on timeout. <b>Double charge.</b>", good: "Idempotency key per trip. Safe retries, but stuck PENDINGs pile up.", great: "Key = trip_id, <b>status check on timeout</b>, sweeper for PENDING, nightly recon. The UPI machinery." },
+  { name: "⏱ ETA", bad: "Straight-line distance ÷ speed. Wrong every time.", good: "Routing service on the road graph.", great: "Road graph + historical segment speeds + ML, shown as <b>\"~4 min\"</b>. A fuzzy right number beats an exact wrong one." },
+]);
+</script>
+</body>
+</html>

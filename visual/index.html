@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>System Design: interactive walkthroughs</title>
+<link rel="stylesheet" href="shared/sd.css">
+<style>
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 56px 28px 100px; }
+  .top { display: flex; gap: 32px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; }
+  .overall { display: flex; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px 20px; }
+  .overall .ring { width: 64px; height: 64px; }
+  .overall .ring circle { stroke-width: 5; }
+  .overall b { font-size: 1.4rem; font-family: "JetBrains Mono", monospace; }
+  .how { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 28px 0 8px; }
+  @media (max-width: 800px) { .how { grid-template-columns: 1fr 1fr; } }
+  .how div { font-size: .85rem; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+  .how div b { display: block; color: var(--text); font-size: .9rem; }
+  .bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 30px 0 18px; position: sticky; top: 0; z-index: 10; padding: 12px 0; background: linear-gradient(var(--bg) 70%, transparent); }
+  .bar input { flex: 1; min-width: 220px; background: var(--card); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 14px; color: var(--text); font: inherit; }
+  .bar input:focus { outline: none; border-color: var(--blue); }
+  .grp { margin: 34px 0 12px; display: flex; align-items: center; gap: 12px; }
+  .grp h2 { font: 600 .74rem "JetBrains Mono", monospace; letter-spacing: .16em; text-transform: uppercase; color: var(--blue); }
+  .grp .ln { flex: 1; height: 1px; background: var(--line); }
+  .grp .ct { font-size: .74rem; color: var(--dim); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+  a.pc { display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; position: relative; overflow: hidden; transition: transform .2s, border-color .2s, box-shadow .2s; animation: fade .4s backwards; }
+  a.pc::before { content: ""; position: absolute; inset: 0; background: radial-gradient(400px 120px at var(--mx, 50%) 0%, rgba(106,168,255,.14), transparent 70%); opacity: 0; transition: opacity .3s; pointer-events: none; }
+  a.pc:hover { transform: translateY(-3px); border-color: rgba(106,168,255,.45); box-shadow: var(--shadow); }
+  a.pc:hover::before { opacity: 1; }
+  .pc .hd { display: flex; align-items: center; gap: 12px; }
+  .pc .ic { font-size: 1.7rem; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line); flex-shrink: 0; }
+  .pc .t { font-weight: 700; font-size: 1.05rem; }
+  .pc .sk { font-size: .78rem; color: var(--blue); font-family: "JetBrains Mono", monospace; }
+  .pc .q { font-size: .86rem; color: var(--muted); }
+  .pc .q b { color: var(--cyan); font-weight: 600; }
+  .pc .ft { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: .74rem; color: var(--dim); }
+  .pc .pb { flex: 1; height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .pc .pb i { display: block; height: 100%; background: var(--green); transition: width .4s; }
+  .pc.done { border-color: rgba(74,222,128,.35); }
+  .pc .star { position: absolute; top: 14px; right: 16px; font-size: .7rem; font-family: monospace; padding: 2px 8px; border-radius: 999px; background: rgba(251,191,36,.15); color: var(--amber); }
+  .pc .nt { position: absolute; bottom: 14px; right: 16px; font-size: .7rem; color: var(--dim); z-index: 2; }
+  .pc .nt:hover { color: var(--blue); }
+  .empty { color: var(--muted); padding: 30px 0; text-align: center; display: none; }
+  .reset { background: none; border: 0; color: var(--dim); font-size: .74rem; cursor: pointer; text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="hero">
+      <span class="eyebrow">System design · visual edition</span>
+      <h1>Watch it work.<br>Then break it.</h1>
+      <p>20 problems. In each one you follow a single request end to end, break any box and watch it recover, race two requests on one row, and see the actual tables.</p>
+    </div>
+    <div class="overall">
+      <svg class="ring" viewBox="0 0 40 40"><circle class="bg" cx="20" cy="20" r="16"/><circle class="fg" id="ring" cx="20" cy="20" r="16" stroke-dasharray="100.5" stroke-dashoffset="100.5"/></svg>
+      <div><b id="pct">0%</b><div class="muted" style="font-size:.8rem" id="sum">failures explored</div><button class="reset" id="reset">reset progress</button></div>
+    </div>
+  </div>
+
+  <div class="how">
+    <div><b>1 · Requirements + numbers</b>Flip the question cards, then drag the sliders and watch for the red bottleneck card.</div>
+    <div><b>2 · Database</b>Which DB and why, then every table with its columns and keys.</div>
+    <div><b>3 · End-to-end flow</b>Play the happy path, click any box to learn it, 💥 break it anywhere.</div>
+    <div><b>4 · Concurrency</b>Two requests, one row. Step tick by tick from bad to great.</div>
+  </div>
+
+  <div class="bar">
+    <input id="q" placeholder="Search: idempotency, fan-out, hot key, CRDT…" autocomplete="off">
+    <div class="seg" id="filt"><button class="on h" data-f="all">All</button><button data-f="todo">Not started</button><button data-f="part">In progress</button><button data-f="done">Done</button></div>
+  </div>
+
+  <div id="list"></div>
+  <div class="empty" id="empty">Nothing matches. Try another word.</div>
+</div>
+
+<script>
+const GROUPS = [
+  ["Your domain triad: prep these first", [
+    ["payments-upi", "💳", "Payments / UPI", "idempotency · saga · exactly-once", "Never move money twice: retries, timeouts, reversals", 12, "flash-sale · whatsapp", true],
+    ["hotstar", "🏏", "JioHotstar Live", "pre-warm · multi-CDN · panic mode", "A wicket = 10M viewers in 30s. Survive it.", 12, "netflix-youtube · zoom", true],
+    ["flash-sale", "⚡", "Flash Sale", "waiting room · atomic stock", "50K phones, 5M buyers, zero oversell", 13, "bookmyshow · payments-upi", true],
+  ]],
+  ["Guaranteed classics", [
+    ["rate-limiter", "🚦", "Rate Limiter", "algorithm choice · atomic Lua · fail-open", "Two servers, one last token", 11, "url-shortener · notification"],
+    ["url-shortener", "🔗", "URL Shortener", "ID generation · hot-key caching", "Code collisions and the viral link", 12, "rate-limiter"],
+    ["notification", "🔔", "Notification Service", "priority lanes · provider failover", "OTP must not wait behind a 10M marketing blast", 12, "whatsapp · rate-limiter"],
+    ["typeahead", "🔎", "Typeahead", "trie snapshots · Zipf caching · debounce", "Suggestions in 50ms while the index rebuilds", 13, "web-crawler"],
+    ["web-crawler", "🕷️", "Web Crawler", "frontier · politeness · dedupe", "Don't get banned, don't loop forever", 13, "typeahead"],
+  ]],
+  ["Feeds & messaging", [
+    ["twitter", "🐦", "Twitter", "hybrid fan-out · celebrity problem", "Push for most, pull for celebrities", 12, "instagram · whatsapp"],
+    ["instagram", "📸", "Instagram", "media pipeline · ranked feed", "Upload, moderate, fan out, rank", 11, "twitter · netflix-youtube"],
+    ["whatsapp", "💬", "WhatsApp", "delivery guarantees · per-device inbox", "✓ → ✓✓ → blue, through every crash", 11, "notification · google-sheets"],
+  ]],
+  ["Geo & marketplaces", [
+    ["uber", "🚕", "Uber", "geo-index · dispatch · trip state machine", "Two riders, one driver", 11, "zomato · flash-sale"],
+    ["zomato", "🍛", "Zomato", "order state machine · SLA sweeper", "Accept vs auto-cancel at the same instant", 11, "uber · payments-upi"],
+    ["bookmyshow", "🎬", "BookMyShow", "atomic seat holds + TTL", "Alice and Bob both want seat A5", 13, "flash-sale"],
+  ]],
+  ["Media & collaboration", [
+    ["netflix-youtube", "🎬", "Netflix / YouTube", "3 pipelines · ABR · CDN", "Upload → transcode → stream, everything fails once", 12, "hotstar · instagram"],
+    ["zoom", "🎥", "Zoom", "SFU · degradation ladder", "Mesh melts at 10 people", 11, "hotstar"],
+    ["google-sheets", "📊", "Google Sheets", "per-doc coordinator · OT vs CRDT", "Two cursors, one cell", 10, "whatsapp"],
+    ["dropbox-drive", "📁", "Dropbox / Drive", "chunking · dedupe · sync log", "One-word edit, two offline devices", 11, "whatsapp · netflix-youtube"],
+  ]],
+  ["Infrastructure & AI", [
+    ["distributed-cache", "⚡", "Distributed Cache", "consistent hashing · hot keys · stampede", "Your GoRedis turf", 10, "rate-limiter"],
+    ["rag-llm", "🤖", "RAG / ChatGPT", "hybrid retrieval · GPU economics · evals", "Cite it or refuse it", 12, "instagram"],
+  ]],
+];
+
+const seen = k => JSON.parse(localStorage.getItem("journey:" + k) || "[]").length;
+let filter = "all";
+
+function render() {
+  const q = document.getElementById("q").value.toLowerCase().trim();
+  let html = "", shown = 0, totalF = 0, totalSeen = 0, d = 0;
+  for (const [g, items] of GROUPS) {
+    const cards = items.map(([k, ic, t, sk, hook, nf, pairs, star]) => {
+      const s = Math.min(seen(k), nf);
+      totalF += nf; totalSeen += s;
+      const state = s === 0 ? "todo" : s >= nf ? "done" : "part";
+      if (filter !== "all" && filter !== state) return "";
+      if (q && !(t + sk + hook + pairs).toLowerCase().includes(q)) return "";
+      shown++;
+      return `<a class="pc ${state === "done" ? "done" : ""}" href="${k}.html" style="animation-delay:${(d++) * 30}ms">
+        ${star ? `<span class="star">★ prep first</span>` : ""}
+        <div class="hd"><div class="ic">${ic}</div><div><div class="t">${t}</div><div class="sk">${sk}</div></div></div>
+        <div class="q">${hook}</div>
+        <div class="ft"><div class="pb"><i style="width:${s / nf * 100}%"></i></div>${state === "done" ? "🏆 all" : `${s}/${nf}`} failures</div>
+        <div class="ft" style="margin:0">pairs: ${pairs}</div>
+        <span class="nt" onclick="event.preventDefault();location.href='${k}-notes.html'">notes →</span></a>`;
+    }).join("");
+    if (cards) html += `<div class="grp"><h2>${g}</h2><div class="ln"></div><span class="ct">${items.length}</span></div><div class="cards">${cards}</div>`;
+  }
+  document.getElementById("list").innerHTML = html;
+  document.getElementById("empty").style.display = shown ? "none" : "block";
+  const p = totalSeen / totalF;
+  document.getElementById("ring").style.strokeDashoffset = 100.5 * (1 - p);
+  document.getElementById("pct").textContent = Math.round(p * 100) + "%";
+  document.getElementById("sum").textContent = `${totalSeen} of ${totalF} failures explored`;
+}
+
+document.getElementById("q").oninput = render;
+document.getElementById("filt").onclick = e => {
+  const f = e.target.dataset.f; if (!f) return;
+  filter = f;
+  [...e.currentTarget.children].forEach(b => { b.classList.toggle("on", b === e.target); b.classList.toggle("h", b === e.target); });
+  render();
+};
+document.getElementById("reset").onclick = () => {
+  if (!confirm("Reset progress on all 20 problems?")) return;
+  Object.keys(localStorage).filter(k => k.startsWith("journey:")).forEach(k => localStorage.removeItem(k));
+  render();
+};
+document.addEventListener("mousemove", e => { const c = e.target.closest(".pc"); if (c) c.style.setProperty("--mx", (e.clientX - c.getBoundingClientRect().left) + "px"); });
+window.addEventListener("pageshow", render);
+render();
+</script>
+</body>
+</html>

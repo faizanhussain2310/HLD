@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Payments / UPI — interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">💳 Payments / UPI</div>
+  <a class="notes" href="payments-upi-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Alice pays Bob ₹500.<br>Never twice. Never lost.</h1>
+  <p>Moving money is easy. The interview is about moving it <b>exactly once</b> while phones drop, servers crash and banks time out.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>idempotency + double-spend</b></span><span class="pill">🧭 pairs with: flash-sale · bookmyshow</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Send money person to person, and never get the numbers wrong."</i> Then ask the questions below.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="💸">P2P transfer: the core</li><li data-i="📒">Balance + mini-statement</li><li data-i="↩️">Refund / auto-reversal on failure</li><li data-i="🔐">UPI PIN (2FA, checked by the bank)</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="🛡️"><b>Exactly-once effect</b>: retries never double-debit</li><li data-i="⚖️"><b>Consistency over availability</b> (CP)</li><li data-i="⚡">p99 &lt; 3–5s end to end</li><li data-i="📜">7-year audit trail</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="🧾">Bill pay, QR collect, merchants</li><li data-i="🔁">Mandates / subscriptions</li><li data-i="🌍">Cross-border</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Do we hold balances, or are we a PSP routing to banks?</div><div class="b">Design our own ledger (wallet-style). UPI routing via NPCI goes on top.</div></div></div>
+    <div class="flip"><div><div class="f">Partition: unavailable or risk a wrong balance?</div><div class="b"><b>Unavailable.</b> A failed payment retries harmlessly; a double debit is a regulator incident.</div></div></div>
+    <div class="flip"><div><div class="f">How stale can a displayed balance be?</div><div class="b">A few seconds for display. <b>Never</b> stale for the debit decision.</div></div></div>
+    <div class="flip"><div><div class="f">Peak events?</div><div class="b">Salary day, festivals, IPL: 5–10× average. Size for the peak.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the bottleneck is not storage</h2>
+  <p class="sub">Drag the sliders. Storage stays boring. The red cards are what actually limit you.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    Even 10K TPS fits on one well-tuned Postgres primary. What breaks first is <b>one hot row</b>: a big merchant's account taking thousands of credits a second, each one waiting for the previous row lock. <b>Contention and correctness, not size.</b></div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Money needs multi-row transactions, constraints and row locks. That decides the engine. The tables follow from one rule: <b>the ledger is append-only, and the balance is a cached sum of it, updated in the same transaction.</b></p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/payments-upi.html" title="payments-upi architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/payments-upi.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one payment, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The coloured line is the path taken so far. The cards below show <b>exactly what's in each store</b> at this moment. Numbers on each box show which steps ran there. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two requests, one row</h2>
+  <p class="sub">The flow above is one request. Real life is two at once. Step through tick by tick and watch the row in the middle. Every strategy is the same race; only the SQL changes.</p>
+  <span class="k">Race 1: two different payments draining one balance</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: the same tap arriving twice (double tap / retry)</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🔑</span><b>One key per tap</b>, carried end to end, used as the UPI TxnID too.</div>
+    <div><span>🧱</span><b>Redis bounces repeats fast</b>; the DB <code>UNIQUE</code> constraint is the wall.</div>
+    <div><span>📒</span><b>Append-only ledger</b>; the balance is a sum, updated in the same transaction, guarded by <code>CHECK ≥ 0</code>.</div>
+    <div><span>⚔️</span><b>Conditional UPDATE</b> (<code>WHERE balance ≥ amt</code>): check and write in one statement.</div>
+    <div><span>↩️</span><b>Saga</b>: every step has an undo. On timeout, check the status; never resend.</div>
+    <div><span>📮</span><b>Outbox</b>: Kafka down never fails a payment. <b>Recon</b> catches the rest by T+1.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"CP for money. Append-only ledger, balance updated atomically with a conditional update. One idempotency key per tap, end to end: Redis for speed, a unique constraint for truth. Transfers are sagas with reversals. Timeouts get a status check, never a resend. Events go through an outbox. Recon is the backstop."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "dau", label: "Daily active users", min: 10e6, max: 500e6, step: 10e6, value: 100e6, fmt },
+    { id: "per", label: "Payments per user / day", min: .5, max: 5, step: .5, value: 2 },
+    { id: "peak", label: "Peak multiplier (salary day, IPL)", min: 2, max: 10, step: 1, value: 5, fmt: x => x + "×" },
+    { id: "size", label: "Bytes per payment (txn + ledger + outbox)", min: 500, max: 3000, step: 100, value: 1500, fmt: x => x + " B" },
+    { id: "hot", label: "Share going to ONE big merchant", min: 0, max: 5, step: .5, value: 1, fmt: x => x + "%" },
+  ],
+  compute: v => {
+    const day = v.dau * v.per, avg = day / 86400, peak = avg * v.peak, hot = peak * v.hot / 100;
+    return [
+      { v: fmt(day), l: "payments / day" },
+      { v: fmt(avg), l: "avg TPS" },
+      { v: fmt(peak), l: "peak TPS", h: "one Postgres primary handles ~10K simple writes/s", pct: peak / 100, hot: peak > 10000 },
+      { v: bytes(day * v.size), l: "storage / day", h: "boring" },
+      { v: bytes(day * v.size * 365 * 7), l: "7-year retention", h: "cold tier / archive, boring" },
+      { v: fmt(hot) + "/s", l: "writes to ONE row", h: hot > 500 ? "🔥 a single row lock can't keep up → sub-accounts" : "fine for one row", pct: hot / 10, hot: hot > 500 },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "PostgreSQL", verdict: "yes", tag: "PICK", why: "ACID transactions across rows, <code>CHECK</code> + <code>UNIQUE</code> constraints, row locks, and <code>SERIALIZABLE</code> if needed. A single primary does ~10K simple TPS. Shard by account_id later." },
+    { name: "MySQL (InnoDB)", verdict: "side", tag: "ALSO OK", why: "Same guarantees for this workload. Pick whichever your team runs well. Say that; it shows maturity." },
+    { name: "Cassandra", verdict: "no", tag: "NO", why: "No multi-row transactions. Conflicts resolve by last-write-wins, which means <b>lost updates on balances</b>. Great for notification and event history, never for the ledger." },
+    { name: "MongoDB", verdict: "no", tag: "NO", why: "Multi-document transactions exist but are slower and less battle-tested for ledgers. A flexible schema is a liability when money is involved." },
+    { name: "Redis", verdict: "side", tag: "CACHE ONLY", why: "Idempotency fast path (<code>SETNX idem:K</code>, 24h TTL) and balance-display cache. AOF everysec can lose ~1s of writes, so it is never the source of truth." },
+    { name: "Kafka", verdict: "side", tag: "EVENT LOG", why: "Carries <code>PaymentSucceeded</code> to fraud, notifications and analytics. Replayable, but not where balances live." },
+  ],
+  tables: [
+    { name: "accounts", store: "PG", short: "the balance table", purpose: "One row per wallet. The <b>current</b> balance, kept so reads are O(1). It is a cached sum of the ledger, updated in the <b>same transaction</b> as the ledger insert.",
+      cols: [["account_id", "BIGINT", "", "PK"], ["user_id", "BIGINT", "owner", "FK"], ["balance", "BIGINT", "in paise. Never floats for money", "CHECK"], ["held", "BIGINT", "money on hold for in-flight payments", "CHECK"], ["version", "INT", "for optimistic locking (see Concurrency)"], ["updated_at", "TIMESTAMPTZ", ""]],
+      rows: [["account_id", "user", "balance", "held", "version"], ["1001", "alice", "1000000", "50000", "7"], ["1002", "bob", "200000", "0", "3"]],
+      note: "<code>CHECK (balance >= 0 AND held >= 0 AND held <= balance)</code>: the database itself refuses a negative balance, even if app code has a bug. Available to spend = balance − held." },
+    { name: "transactions", store: "PG", short: "one row per tap", purpose: "One row per payment intent. Its primary key <b>is</b> the idempotency key (also the UPI TxnID), so a duplicate tap physically cannot create a second row.",
+      cols: [["txn_id", "VARCHAR(35)", "= idempotency key K = UPI TxnID", "PK"], ["payer_account", "BIGINT", "", "FK"], ["payee_vpa", "TEXT", "bob@okbank"], ["amount", "BIGINT", "paise", "CHECK"], ["status", "ENUM", "PENDING → SUCCESS | FAILED | REVERSED"], ["request_hash", "CHAR(64)", "SHA-256 of the body: same key with a different body → 422"], ["created_at / updated_at", "TIMESTAMPTZ", ""]],
+      rows: [["txn_id", "amount", "status", "created_at"], ["pay_7f3a", "50000", "SUCCESS", "10:00:01"], ["pay_81bc", "120000", "PENDING", "10:00:03"]],
+      note: "Index <code>(status, created_at)</code> powers the stuck-txn sweeper: <i>\"PENDING for more than 60s → ask NPCI\"</i>." },
+    { name: "ledger_entries", store: "PG", short: "append-only truth", purpose: "Every money movement as an immutable row. <b>Never UPDATE, never DELETE</b>: mistakes are fixed by adding a reversal entry. This is your audit trail and the thing recon checks.",
+      cols: [["entry_id", "BIGSERIAL", "", "PK"], ["txn_id", "VARCHAR(35)", "", "FK"], ["account_id", "BIGINT", "", "FK"], ["type", "ENUM", "HOLD · DEBIT · RELEASE · REVERSAL · CREDIT"], ["amount", "BIGINT", "signed: −50000 / +50000"], ["created_at", "TIMESTAMPTZ", ""]],
+      rows: [["entry_id", "txn_id", "account", "type", "amount"], ["9001", "pay_7f3a", "1001", "HOLD", "−50000"], ["9002", "pay_7f3a", "1001", "DEBIT", "−50000"], ["9003", "pay_7f3a", "1001", "RELEASE", "+50000"], ["9004", "pay_81bc", "1001", "HOLD", "−120000"]],
+      note: "Partition by month. Archive partitions older than ~1 year to cold storage, keeping 7 years total. The app's DB user gets <code>INSERT</code> and <code>SELECT</code> only, so append-only is enforced by permissions, not by trust." },
+    { name: "outbox", store: "PG", short: "events waiting to go out", purpose: "Event rows written <b>in the same transaction</b> as the payment. A relay reads unsent rows and publishes them to Kafka. Kafka being down never loses or fakes an event.",
+      cols: [["id", "BIGSERIAL", "", "PK"], ["txn_id", "VARCHAR(35)", "", "FK"], ["event_type", "TEXT", "PaymentSucceeded / PaymentFailed"], ["payload", "JSONB", ""], ["sent_at", "TIMESTAMPTZ NULL", "NULL = not yet published"]],
+      note: "Partial index <code>WHERE sent_at IS NULL</code> keeps the relay's poll cheap. The relay can also use CDC (Debezium) instead of polling." },
+    { name: "idem:{K}", store: "Redis", short: "fast duplicate bounce", purpose: "Not a table: a Redis key. <code>SET idem:K IN_FLIGHT NX EX 86400</code>. Later set to <code>COMPLETE + cached response</code>. It bounces duplicates in about 1ms, before they reach Postgres.",
+      cols: [["key", "idem:pay_7f3a", ""], ["value", "IN_FLIGHT | COMPLETE:{json}", "the response is replayed to retries"], ["TTL", "24h", "longer than any client retry window"]],
+      note: "If Redis loses the key (eviction, failover), nothing bad happens: <code>transactions.txn_id</code> is the PK and the insert fails. <b>Redis is for speed; the constraint is for correctness.</b>" },
+  ],
+});
+
+/* ───── journey ───── */
+const P = "🗄️ Postgres", R = "⚡ Redis", PH = "📱 Alice's phone", BB = "🏦 Bob's bank";
+SD.journey(document.getElementById("journey"), {
+  key: "payments-upi",
+  tagline: "Everything works. Watch the money move.",
+  hops: [
+    { id: "app", icon: "📱", name: "Alice's app", sub: "makes the key", type: "client", about: {
+        what: "The phone app. It collects the amount and PIN, and <b>creates the idempotency key K the moment Alice taps Pay</b>, one per tap. Every retry of that tap sends the same K.",
+        why: "Only the client knows \"this is the same tap again\" versus \"a new payment\". If the server made the key, a retry after a lost response would look like a brand-new payment.",
+        fails: "Phone dies or the network drops mid-payment. Nothing breaks: on reopen, the app asks <code>GET /txn/K</code> for the final status instead of paying again.",
+        analogy: "Like writing a cheque number on a cheque. Show the bank the same cheque twice and they cash it once." } },
+    { id: "gw", icon: "🚪", name: "API Gateway", sub: "auth · rate limit", type: "service", about: {
+        what: "The front door. It checks <b>who you are</b> (login token), <b>how fast you're knocking</b> (rate limit), then routes the request to the right service.",
+        why: "So that every service doesn't re-implement auth and throttling. For money endpoints it is <b>fail-closed</b>: if the rate limiter is unsure, it says no.",
+        fails: "Runs as many identical stateless copies behind a load balancer; one dying is invisible. Rate-limited requests get 429 + Retry-After, and nothing was written, so retrying is safe.",
+        analogy: "A building security desk: checks your ID and stops a crowd from rushing in." } },
+    { id: "pay", icon: "⚙️", name: "Payment Svc", sub: "runs the saga", type: "service", about: {
+        what: "The brain. It runs the payment as a <b>saga</b>: hold money → ask NPCI → finalise, and it knows the <b>undo step</b> for each one. It also runs the fast fraud rules before any money moves.",
+        why: "<b>One</b> service owns the whole money path so it can see every step. Split it across microservices and you need distributed transactions (2PC), which freeze everything when a coordinator dies.",
+        fails: "Stateless pods. State lives in Postgres, so a crashed pod loses nothing. A sweeper finds payments stuck in PENDING and finishes them by asking NPCI for the status.",
+        analogy: "A wedding planner with a checklist, who also knows how to cancel each booking if the venue falls through." } },
+    { id: "redis", icon: "⚡", name: "Redis", sub: "dup bounce", type: "cache", about: {
+        what: "An in-memory key-value store. Here it holds <code>idem:K</code>: IN_FLIGHT while a payment runs, then COMPLETE + the response for 24h. Duplicates get bounced in ~1ms.",
+        why: "Speed: it stops duplicates before they hit the database. But it can lose recent writes, so it is <b>never the guarantee</b>, only the fast path.",
+        fails: "Skip it and go straight to Postgres. The primary key on <code>transactions.txn_id</code> still blocks duplicates. Payments get a bit slower, but never wrong.",
+        analogy: "A bouncer with a guest list on a clipboard. Fast, but the real list is in the office safe (Postgres)." } },
+    { id: "db", icon: "🗄️", name: "Postgres", sub: "the truth", type: "db", about: {
+        what: "The <b>source of truth</b>: accounts (balances), transactions (one row per tap), ledger_entries (every money movement, append-only) and outbox (events to send).",
+        why: "Money needs multi-row transactions, <code>CHECK (balance ≥ 0)</code>, unique keys and row locks. NoSQL stores trade those away for availability, which is the wrong trade for money.",
+        fails: "A replica is promoted to primary in ~20s. In-flight transactions roll back cleanly (no half-saved money), and clients retry with the same K.",
+        analogy: "The bank's bound ledger book in ink. You never erase a line; you add a correcting one." } },
+    { id: "npci", icon: "🔀", name: "NPCI", sub: "between banks", type: "special", about: {
+        what: "India's UPI switch. It <b>routes the payment between Alice's bank and Bob's bank</b> and coordinates so both sides agree. Our TxnID (= K) travels with it.",
+        why: "Banks don't trust each other directly. NPCI is the neutral middleman every bank connects to: one integration instead of hundreds.",
+        fails: "The scary one: a timeout means <b>we don't know</b> whether Bob got paid. Never resend. Poll the status API with the same TxnID; if it's still unknown at T+1, recon decides.",
+        analogy: "A courier between two banks. If the courier goes quiet, you phone the courier office and ask; you don't send a second parcel." } },
+    { id: "bank", icon: "🏦", name: "Bob's bank", sub: "credits Bob", type: "special", about: {
+        what: "Bob's bank's core system. It receives the credit instruction and adds ₹500 to Bob's account.",
+        why: "It's outside our control, so we treat it as slow and unreliable: timeouts, a circuit breaker and a separate thread pool per bank.",
+        fails: "Credit fails → we <b>undo our side</b>: release Alice's hold with a RELEASE ledger row. Its circuit breaker opens, so the next payments to that bank fail in ms instead of hanging.",
+        analogy: "A shop that's sometimes closed. You don't stand at the door all day; you note it's closed and come back later." } },
+    { id: "kafka", icon: "📮", name: "Outbox → Kafka", sub: "events out", type: "queue", about: {
+        what: "When a payment commits, an <b>outbox row</b> is written in the same DB transaction. A relay then publishes it to Kafka, and fraud, notifications and analytics each read it at their own pace.",
+        why: "Writing to the DB and Kafka separately can crash in between: a lost or phantom event. The outbox makes the event part of the payment's own transaction. Kafka (rather than RabbitMQ) keeps history for replay.",
+        fails: "The event just waits in the outbox table. Payments keep succeeding, and the relay catches up when Kafka is back. Consumers skip events they've already seen.",
+        analogy: "Writing the letter in the same diary entry as the purchase. The postman can be late, but the letter is never forgotten." } },
+    { id: "notif", icon: "🔔", name: "Notifications", sub: "SMS / push", type: "workers", about: {
+        what: "Workers that read payment events and send SMS and push to Alice and Bob.",
+        why: "It runs <b>after</b> the payment commits, off the critical path. A slow SMS gateway must never make a payment fail or hang.",
+        fails: "Retry with backoff and jitter, then fail over to a second SMS provider. Worst case the SMS is late; the money is already correct.",
+        analogy: "The receipt printer. If it jams, the sale still happened." } },
+    { id: "recon", icon: "🧮", name: "Recon", sub: "the backstop", type: "workers", about: {
+        what: "Reconciliation: compares <b>our ledger against the NPCI and bank settlement files</b>, and a sweeper finishes payments stuck in PENDING.",
+        why: "Every other layer can fail in some rare way. Recon catches whatever slipped through, within T+1. Fintech interviewers care about this more than your diagram.",
+        fails: "It is a batch job, so if it's late it just runs again. Mismatches are fixed by adding a correcting ledger row, never by editing history, and are flagged for a human.",
+        analogy: "Matching your bank statement against your receipts at month end." } },
+  ],
+  initial: {
+    [PH + " › screen"]: "Pay ₹500",
+    [R + " › idem:K"]: "—",
+    [P + " › accounts.alice"]: "₹10,000 · held 0",
+    [P + " › transactions[K]"]: "—",
+    [P + " › ledger_entries"]: "—",
+    [P + " › outbox"]: "—",
+    [BB + " › Bob"]: "₹2,000",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Alice taps <b>Pay ₹500</b>. The app creates key <code>K = pay_7f3a</code>. <b>One key per tap</b>; every retry reuses it.", set: { [PH + " › screen"]: "⏳ spinner" } },
+    /*1*/ { hop: "gw", text: "Gateway checks the login token and the rate limit. Both pass." },
+    /*2*/ { hop: "pay", text: "Payment Service runs the fast fraud rules (new device? 10 payments a minute?). Clean." },
+    /*3*/ { hop: "redis", text: "<code>SET idem:K IN_FLIGHT NX EX 86400</code> → OK. We own this tap now; duplicates get bounced.", set: { [R + " › idem:K"]: "IN_FLIGHT" } },
+    /*4*/ { hop: "db", text: "One transaction: <code>INSERT transactions(K, PENDING)</code> + <code>UPDATE accounts SET held = held + 500 WHERE balance − held ≥ 500</code> + a HOLD ledger row.", set: { [P + " › transactions[K]"]: "PENDING", [P + " › accounts.alice"]: "₹10,000 · held 500", [P + " › ledger_entries"]: "HOLD −500" } },
+    /*5*/ { hop: "npci", text: "Send to NPCI with <b>TxnID = K</b>. NPCI coordinates between the two banks." },
+    /*6*/ { hop: "bank", text: "Bob's bank credits <b>+₹500</b> and replies SUCCESS.", set: { [BB + " › Bob"]: "₹2,500" } },
+    /*7*/ { hop: "db", text: "One transaction: status SUCCESS, balance −500, hold released, DEBIT ledger row, <b>outbox row</b>. All or nothing.", set: { [P + " › transactions[K]"]: "SUCCESS", [P + " › accounts.alice"]: "₹9,500 · held 0", [P + " › ledger_entries"]: "HOLD, DEBIT, RELEASE", [P + " › outbox"]: "1 unsent" } },
+    /*8*/ { hop: "redis", text: "<code>idem:K → COMPLETE</code> + cached response. For 24h, any retry gets this answer.", set: { [R + " › idem:K"]: "COMPLETE ✓" } },
+    /*9*/ { hop: "app", text: "Alice sees <b>✓ Paid ₹500</b>, about 1.5s after the tap.", set: { [PH + " › screen"]: "✓ Paid ₹500" } },
+    /*10*/{ hop: "kafka", text: "The outbox relay publishes <code>PaymentSucceeded</code> to Kafka and sets <code>sent_at</code>.", set: { [P + " › outbox"]: "sent ✓" } },
+    /*11*/{ hop: "notif", text: "SMS and push go to Alice and Bob, <b>after</b> the commit. A slow SMS can never fail a payment." },
+    /*12*/{ hop: "recon", text: "Overnight, recon matches ledger_entries against the NPCI and bank files. ✓ <b>Exactly one debit, one credit.</b>" },
+  ],
+  failures: [
+    { id: "double", hop: "redis", title: "Double tap", at: 4, resume: 4, steps: [
+      { hop: "app", kind: "bad", text: "Alice taps twice. A <b>second request with the same K</b> arrives while the first is still running." },
+      { hop: "redis", kind: "fix", text: "<code>SET … NX</code> fails because the key is already IN_FLIGHT → <b>409 \"in progress\"</b>. The duplicate never touches money." },
+      { hop: "pay", kind: "info", text: "The first request carries on as normal ↓" },
+    ]},
+    { id: "ratelimit", hop: "gw", title: "Rate-limited", at: 1, resume: 2, steps: [
+      { hop: "gw", kind: "bad", text: "Too many requests (a bot, or a stuck retry loop). <b>429 + Retry-After: 2s</b>. Nothing was written anywhere." },
+      { hop: "app", kind: "retry", text: "The app waits 2s, then retries with the <b>same K</b>. Safe, because nothing happened yet." },
+      { hop: "gw", kind: "fix", text: "Under the limit now. Forward ↓" },
+    ]},
+    { id: "fraud", hop: "pay", title: "Fraud block", at: 2, steps: [
+      { hop: "pay", kind: "bad", text: "Fraud rules fire: new device + 10 payments in a minute. <b>Rejected before any money moves.</b>" },
+      { hop: "app", kind: "fix", text: "Alice sees \"Declined, please verify your device.\" <b>Nothing to undo</b>, because the check ran before the debit.", set: { [PH + " › screen"]: "✗ Declined" } },
+    ]},
+    { id: "insufficient", hop: "db", title: "Not enough balance", at: 4, steps: [
+      { hop: "db", kind: "bad", text: "<code>UPDATE … WHERE balance − held ≥ 500</code> → <b>0 rows</b>. Alice doesn't have enough. The whole transaction rolls back.", set: { [P + " › transactions[K]"]: "FAILED (insufficient)" } },
+      { hop: "redis", kind: "info", text: "<code>idem:K → COMPLETE(FAILED)</code>. A retry of this tap gets the same answer.", set: { [R + " › idem:K"]: "COMPLETE (failed)" } },
+      { hop: "app", kind: "fix", text: "\"Insufficient balance.\" No money moved. The DB, not app code, made the decision.", set: { [PH + " › screen"]: "✗ Insufficient balance" } },
+    ]},
+    { id: "redisdown", hop: "redis", title: "Redis dies", at: 3, resume: 5, steps: [
+      { hop: "redis", kind: "bad", text: "Redis is down (failover in progress), so <code>SET NX</code> errors out.", set: { "down:redis": true, [R + " › idem:K"]: "unreachable" } },
+      { hop: "pay", kind: "info", text: "Don't fail the payment. <b>Redis only makes things fast; it isn't the guarantee.</b> Go straight to Postgres." },
+      { hop: "db", kind: "fix", text: "<code>INSERT transactions(K)</code>. The <b>PK on txn_id</b> is the real wall: a duplicate would fail here.", set: { [P + " › transactions[K]"]: "PENDING", [P + " › accounts.alice"]: "₹10,000 · held 500", [P + " › ledger_entries"]: "HOLD −500" } },
+      { hop: "redis", kind: "info", text: "Redis is back 30s later. The flow continues ↓", set: { "down:redis": false, [R + " › idem:K"]: "IN_FLIGHT" } },
+    ]},
+    { id: "dbdown", hop: "db", title: "Postgres fails over", at: 4, resume: 5, steps: [
+      { hop: "db", kind: "bad", text: "The primary dies mid-transaction. <b>The transaction rolls back</b>: no row, no hold. Half-saved money can't happen.", set: { "down:db": true } },
+      { hop: "redis", kind: "info", text: "Payment Service deletes <code>idem:K</code>, or the stale IN_FLIGHT would block the retry for 24h.", set: { [R + " › idem:K"]: "—" } },
+      { hop: "app", kind: "retry", text: "503 → the app retries with the <b>same K</b> after 0.5s → 1s → 2s, with random jitter." },
+      { hop: "redis", kind: "retry", text: "<code>SET NX</code> again → IN_FLIGHT.", set: { [R + " › idem:K"]: "IN_FLIGHT", "down:db": false } },
+      { hop: "db", kind: "fix", text: "The new primary is up (~20s). The insert and hold succeed.", set: { [P + " › transactions[K]"]: "PENDING", [P + " › accounts.alice"]: "₹10,000 · held 500", [P + " › ledger_entries"]: "HOLD −500" } },
+    ]},
+    { id: "npcitimeout", hop: "npci", title: "NPCI timeout (unknown!)", at: 6, resume: 7, steps: [
+      { hop: "npci", kind: "bad", text: "NPCI times out after 30s. <b>Did Bob get paid? We don't know.</b> This is the hardest failure.", set: { "down:npci": true, [P + " › transactions[K]"]: "PENDING (unknown)" } },
+      { hop: "pay", kind: "info", text: "<b>Never resend the debit</b>: if the first one worked, that's a double payment. Show \"processing\".", set: { [PH + " › screen"]: "⏳ Processing…" } },
+      { hop: "npci", kind: "retry", text: "Poll the <b>status API with the same TxnID</b>, with backoff. It's a read, so it's safe to retry forever.", set: { "down:npci": false } },
+      { hop: "bank", kind: "fix", text: "Answer: SUCCESS. (If FAILED → release the hold. Still unknown at T+1 → recon decides.)", set: { [BB + " › Bob"]: "₹2,500" } },
+    ]},
+    { id: "creditfail", hop: "bank", title: "Bob's bank fails credit", at: 6, steps: [
+      { hop: "bank", kind: "bad", text: "Bob's bank is down and the <b>credit FAILS</b>. Alice has ₹500 on hold and Bob got nothing.", set: { "down:bank": true } },
+      { hop: "db", kind: "fix", text: "<b>Saga undo step:</b> release the hold and add a RELEASE ledger row. History is never edited, only added to.", set: { [P + " › accounts.alice"]: "₹10,000 · held 0", [P + " › transactions[K]"]: "FAILED", [P + " › ledger_entries"]: "HOLD, RELEASE" } },
+      { hop: "pay", kind: "info", text: "A circuit breaker opens for that bank. The next payments to it fail <b>in ms</b> instead of hanging for 30s." },
+      { hop: "redis", kind: "info", text: "<code>idem:K → COMPLETE(FAILED)</code>. A new attempt means a new tap and a new K.", set: { [R + " › idem:K"]: "COMPLETE (failed)" } },
+      { hop: "app", kind: "fix", text: "\"Failed, no money deducted.\"", set: { [PH + " › screen"]: "✗ Failed, not debited" } },
+    ]},
+    { id: "crash", hop: "pay", title: "Service crashes mid-saga", at: 7, resume: 8, steps: [
+      { hop: "pay", kind: "bad", text: "The pod crashes <b>right after</b> the bank said SUCCESS. Postgres still says PENDING; Bob already has the money.", set: { "down:pay": true } },
+      { hop: "app", kind: "retry", text: "The app polls <code>GET /txn/K</code> → \"processing\". It can't create a second payment (same K).", set: { [PH + " › screen"]: "⏳ Processing…" } },
+      { hop: "recon", kind: "fix", text: "The sweeper (every 1 min) uses index <code>(status, created_at)</code> to find PENDING > 60s and asks NPCI → SUCCESS.", set: { "down:pay": false } },
+      { hop: "db", kind: "fix", text: "The sweeper finishes the job in one transaction: SUCCESS + DEBIT + RELEASE + outbox.", set: { [P + " › transactions[K]"]: "SUCCESS", [P + " › accounts.alice"]: "₹9,500 · held 0", [P + " › ledger_entries"]: "HOLD, DEBIT, RELEASE", [P + " › outbox"]: "1 unsent" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka down", at: 10, resume: 11, steps: [
+      { hop: "kafka", kind: "bad", text: "Kafka is down, so the relay can't publish.", set: { "down:kafka": true } },
+      { hop: "db", kind: "info", text: "Fine: the <b>outbox row sits safely in Postgres</b>, written in the same transaction as the payment. Alice already saw ✓." },
+      { hop: "kafka", kind: "fix", text: "The relay retries with backoff and publishes. Consumers <b>skip events they've already seen (by event id)</b>, so a double publish is harmless.", set: { "down:kafka": false, [P + " › outbox"]: "sent ✓" } },
+    ]},
+    { id: "smsdown", hop: "notif", title: "SMS provider down", at: 11, resume: 12, steps: [
+      { hop: "notif", kind: "bad", text: "SMS provider A returns 5xx errors.", set: { "down:notif": true } },
+      { hop: "notif", kind: "retry", text: "Retry with backoff + jitter. After 3 failures, <b>switch to provider B</b>." },
+      { hop: "notif", kind: "fix", text: "Delivered via B. The payment was never at risk.", set: { "down:notif": false } },
+    ]},
+    { id: "reconbreak", hop: "recon", title: "Recon finds a mismatch", at: 12, steps: [
+      { hop: "recon", kind: "bad", text: "The bank file says K settled, but our ledger disagrees (say a release step failed silently)." },
+      { hop: "recon", kind: "fix", text: "Add a <b>correcting ledger entry</b> (history is never edited) and flag it for ops review." },
+      { hop: "recon", kind: "info", text: "This is the backstop: <b>whatever every other layer missed gets caught here within T+1.</b>" },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Alice has <b>₹600</b>. She pays ₹500 from her <b>phone</b> and ₹500 from her <b>laptop</b> at the same instant. These are two different payments with two keys, so idempotency can't help. <b>Only one should succeed.</b>",
+  lanes: { a: "📱 Phone: pay ₹500", b: "💻 Laptop: pay ₹500" },
+  row: "accounts · alice", initial: { balance: "₹600", version: "1", lock: null },
+  strategies: [
+    { name: "Read → check → write", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT balance</code> → ₹600" },
+      { lane: "b", text: "<code>SELECT balance</code> → ₹600" },
+      { lane: "a", text: "600 ≥ 500 ✓ → <code>UPDATE balance = 100</code>", set: { balance: "₹100" } },
+      { lane: "b", kind: "bad", text: "600 ≥ 500 ✓ <b>(stale read!)</b> → <code>UPDATE balance = 100</code>", set: { balance: "₹100" } },
+      { lane: "a", kind: "ok", text: "COMMIT ✓" },
+      { lane: "b", kind: "bad", text: "COMMIT ✓ 😱" },
+    ], verdict: "💥 <b>₹1,000 sent from a ₹600 balance</b>, and the row still says ₹100. The laptop's write silently overwrote the phone's (a <b>lost update</b>). This is the bug interviewers want you to spot first." },
+    { name: "SELECT … FOR UPDATE", tag: "good", steps: [
+      { lane: "a", text: "<code>SELECT … FOR UPDATE</code> → ₹600, <b>row locked</b>", set: { lock: "📱 phone" } },
+      { lane: "b", kind: "retry", text: "<code>SELECT … FOR UPDATE</code> → ⏳ <b>blocked</b>, waiting for the lock" },
+      { lane: "a", text: "<code>UPDATE balance = 100</code> + ledger row", set: { balance: "₹100", version: "2" } },
+      { lane: "a", kind: "ok", text: "COMMIT → lock released", set: { lock: null } },
+      { lane: "b", text: "Lock acquired → reads <b>₹100</b>", set: { lock: "💻 laptop" } },
+      { lane: "b", kind: "ok", text: "100 < 500 → ROLLBACK, \"insufficient balance\"", set: { lock: null } },
+    ], verdict: "✅ Correct. <b>Cost:</b> the laptop waited, holding a DB connection. Fine for personal wallets, but on a <b>hot merchant row</b> thousands of requests queue behind one lock. Locking two accounts? Always lock in <code>account_id</code> order, or you'll deadlock." },
+    { name: "Optimistic (version)", tag: "good", steps: [
+      { lane: "a", text: "<code>SELECT balance, version</code> → ₹600, v1" },
+      { lane: "b", text: "<code>SELECT balance, version</code> → ₹600, v1" },
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET balance=100, version=2 WHERE version=1</code> → <b>1 row</b> ✓", set: { balance: "₹100", version: "2" } },
+      { lane: "b", kind: "bad", text: "<code>UPDATE … WHERE version=1</code> → <b>0 rows</b>. Someone changed it first." },
+      { lane: "b", kind: "retry", text: "Retry: re-read → ₹100, v2" },
+      { lane: "b", kind: "ok", text: "100 < 500 → reject, \"insufficient balance\"" },
+    ], verdict: "✅ Correct, and <b>no locks are held while thinking</b>. Great when conflicts are rare (one person's wallet). Terrible for a hot merchant: 1,000 writers → 999 retry → a <b>retry storm</b>." },
+    { name: "Conditional UPDATE", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE accounts SET balance = balance − 500 WHERE id = alice AND balance ≥ 500</code> → <b>1 row</b>", set: { balance: "₹100", lock: "📱 phone (µs)" } },
+      { lane: "b", kind: "retry", text: "Same statement → waits a few <b>µs</b> for the phone's commit" },
+      { lane: "a", kind: "ok", text: "INSERT ledger row → COMMIT", set: { lock: null } },
+      { lane: "b", kind: "ok", text: "Re-checks <code>WHERE balance ≥ 500</code> on the fresh row (₹100) → <b>0 rows</b> → \"insufficient\"" },
+    ], verdict: "🏆 <b>Check and write in one statement</b>: there's no gap between read and write for a race to slip into. The lock lasts microseconds, not a round trip. Add <code>CHECK (balance ≥ 0)</code> as the last wall. <b>This is the answer to give.</b>" },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "The phone retries the <b>same tap</b> (same key K) because the first response got lost. Both requests reach two different Payment Service pods at the same instant.",
+  lanes: { a: "⚙️ Pod 1: request K", b: "⚙️ Pod 2: retry of K" },
+  row: "transactions WHERE txn_id = K", initial: { rows: "0", "Alice debited": "0×", lock: null },
+  strategies: [
+    { name: "Check if exists, then insert", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT … WHERE key = K</code> → none" },
+      { lane: "b", text: "<code>SELECT … WHERE key = K</code> → none" },
+      { lane: "a", text: "<code>INSERT</code> + debit ₹500", set: { rows: "1", "Alice debited": "1×" } },
+      { lane: "b", kind: "bad", text: "<code>INSERT</code> + debit ₹500 again", set: { rows: "2", "Alice debited": "2× 😱" } },
+    ], verdict: "💥 <b>Double charge.</b> \"Check, then act\" has a gap, and both pods slipped through it. A <code>key</code> column without a UNIQUE constraint is just decoration." },
+    { name: "Redis SET NX", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET idem:K IN_FLIGHT NX</code> → OK (won)", set: { lock: "Pod 1 owns K" } },
+      { lane: "b", kind: "ok", text: "<code>SET idem:K … NX</code> → nil → <b>409 in progress</b>" },
+      { lane: "a", kind: "ok", text: "INSERT + debit", set: { rows: "1", "Alice debited": "1×" } },
+    ], verdict: "✅ Correct and fast (~1ms). <b>But</b> Redis can lose the key in a failover between the two requests. Then both pass. Good, but not the guarantee." },
+    { name: "SET NX + PRIMARY KEY", tag: "great", steps: [
+      { lane: "a", text: "Redis is mid-failover: SET NX skipped" },
+      { lane: "b", text: "Redis is mid-failover: SET NX skipped" },
+      { lane: "a", kind: "ok", text: "<code>INSERT transactions(txn_id = K)</code> → ✓, then debit", set: { rows: "1", "Alice debited": "1×" } },
+      { lane: "b", kind: "ok", text: "<code>INSERT … K</code> → <b>duplicate key error</b> → return pod 1's result" },
+    ], verdict: "🏆 Even with Redis gone, <b>the database refuses the second row</b>. Redis for speed, the PK for truth. Two layers, each one enough on its own when the other fails." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "⏱ Bank timeout", bad: "Resend the debit request. If the first one landed, <b>Alice pays twice</b>.", good: "Mark it unknown and show \"processing\". Honest, but it stays stuck until someone checks.", great: "Poll the <b>status API with the same TxnID</b> using backoff. Still unknown at T+1 → <b>recon</b> decides from the bank file." },
+  { name: "🔥 Hot merchant", bad: "Add more DB shards. The contention is on <b>one row</b>, so shards don't help.", good: "Batch credits in memory and flush every 100ms. Faster, but loses money on a crash.", great: "<b>N sub-accounts</b> (<code>bigmart#0…#15</code>). Credits go round-robin, balance = SUM. 1/16th the contention, still ACID." },
+  { name: "📮 Publishing events", bad: "Write to DB, then publish to Kafka. A crash between the two = a <b>lost or phantom event</b>.", good: "Publish to Kafka first, then write to the DB. Same gap, other direction.", great: "<b>Outbox row in the same transaction</b> + a relay (or CDC). There's no gap at all." },
+  { name: "🐢 Slow bank", bad: "One shared thread pool. One slow bank eats every thread and <b>all</b> payments hang.", good: "Timeouts on every call. This helps, but threads still pile up while they wait.", great: "<b>Per-bank bulkhead + circuit breaker</b>. A bad bank fails fast and the others are untouched." },
+  { name: "🔀 Distributed transaction", bad: "2PC across services. If the coordinator dies, <b>everyone stays locked</b>.", good: "Microservice per step with events. The flow is hard to see and hard to undo.", great: "<b>One payment service runs the saga</b>: every step has an undo, and recon is the safety net." },
+]);
+</script>
+</body>
+</html>

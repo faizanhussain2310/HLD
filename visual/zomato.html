@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zomato: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🍛 Zomato</div>
+  <a class="notes" href="zomato-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Neha orders a ₹350 bowl.<br>Hot, at her door, in 30 minutes.</h1>
+  <p>Browsing is a cache problem. The order is a <b>state machine three apps must agree on</b>: restaurant, rider, customer.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>order state machine + events</b></span><span class="pill">🧭 pairs with: uber · payments-upi</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Browse restaurants, order food, get it hot in 30 minutes."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🔎">Browse / search restaurants and menus</li><li data-i="🛒">Cart → pay → place order</li><li data-i="🍳">Restaurant accepts, cooks, marks ready</li><li data-i="🛵">Rider assigned, picks up, delivers; live tracking</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⏱"><b>30-minute SLA</b> drives every timeout</li><li data-i="🧾"><b>Never lose a paid order</b>: money moved and food is cooking</li><li data-i="📚">Menus can be minutes stale; orders never</li><li data-i="📈">Survive the lunch and dinner spikes (3× in 15 min)</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="🗓️">Scheduled orders</li><li data-i="🤖">Recommendations / ranking ML</li><li data-i="⚡">10-min grocery (same design, faster clock)</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Prepaid or cash on delivery?</div><div class="b"><b>Prepaid first.</b> No order exists without money, so "food cooked, never paid" can't happen. COD kept with penalty rules.</div></div></div>
+    <div class="flip"><div><div class="f">When do we assign the rider?</div><div class="b">Near <b>READY</b>, so no rider waits 15 min at the counter. Dense cities can assign at ACCEPT; density decides.</div></div></div>
+    <div class="flip"><div><div class="f">What if the restaurant never answers?</div><div class="b">App + tablet + SMS, then a call at 5 min, then <b>cancel + refund</b> at 8 min. A sweeper enforces it.</div></div></div>
+    <div class="flip"><div><div class="f">Whose price wins: cart or server?</div><div class="b"><b>Server</b>, re-priced at checkout. Never trust a price the client sends.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the meal spikes and the menu reads</h2>
+  <p class="sub">Drag the sliders. Orders are small. Reads and the lunch spike are the story.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    Even at the lunch peak, orders are only <b>~100/s</b>: plain Postgres. The danger is the <b>menu reads</b>: 300 views per order means tens of thousands of reads a second. A <b>99% cache hit rate</b> is what keeps the database alive, so the CDN + Redis menu cache is not optional.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: catalog in cache, orders in Postgres</h2>
+  <p class="sub">Menus are read 1,000× more than written: cache them. Orders move money: transactions and conditional updates. So <b>4 Postgres tables</b> (menu, order, outbox, payouts), <b>2 Redis keys</b> (menu cache, rider geo) and <b>1 Kafka topic</b>.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/zomato.html" title="zomato architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/zomato.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one order, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn it and break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two actors, one order</h2>
+  <p class="sub">Step tick by tick and watch the row in the middle. Same race each time; only the write changes.</p>
+  <span class="k">Race 1: restaurant taps Accept as the sweeper cancels</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: order.delivered arrives twice</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>📚</span><b>Menus are a catalog</b>: CDN + Redis absorb 99% of traffic.</div>
+    <div><span>🔑</span><b>One key per Place-order tap</b>; server re-prices; prepaid before PLACED.</div>
+    <div><span>⚔️</span><b>CAS on every transition</b>: <code>WHERE status = 'expected'</code>. One actor wins.</div>
+    <div><span>📮</span><b>Outbox → Kafka</b> is the backbone; each app's screen is a projection of the order row.</div>
+    <div><span>⏰</span><b>Sweepers guarantee</b> the SLA: silent restaurant, stuck rider, stuck payment.</div>
+    <div><span>💰</span><b>Payout split</b> on delivered: idempotent by (order_id, party).</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Discovery is a cacheable catalog behind a CDN and Redis. The order is payments-grade: idempotent placement, server-side pricing, prepaid, then a state machine in Postgres where every transition is a conditional update. An outbox publishes each change to Kafka, which drives the restaurant, rider and customer apps. Sweepers enforce the 30-minute SLA, and payouts are idempotent consumers of order.delivered."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "orders", label: "Orders per day", min: 500e3, max: 10e6, step: 500e3, value: 2.5e6, fmt },
+    { id: "peak", label: "Meal-peak multiplier (lunch, dinner)", min: 2, max: 6, step: 1, value: 3, fmt: x => x + "×" },
+    { id: "reads", label: "Menu / search reads per order", min: 50, max: 1000, step: 50, value: 300 },
+    { id: "hit", label: "Menu cache hit rate", min: 80, max: 99.9, step: 0.1, value: 99, fmt: x => x.toFixed(1) + "%" },
+    { id: "riders", label: "Riders online at peak", min: 50e3, max: 1e6, step: 50e3, value: 300e3, fmt },
+  ],
+  compute: v => {
+    const avg = v.orders / 86400, peak = avg * v.peak, reads = peak * v.reads, origin = reads * (100 - v.hit) / 100, pings = v.riders / 4;
+    return [
+      { v: fmt(avg) + "/s", l: "avg orders" },
+      { v: fmt(peak) + "/s", l: "peak orders", h: "tiny for Postgres", pct: peak / 50 },
+      { v: fmt(reads) + "/s", l: "peak menu reads", h: "the real traffic", pct: reads / 1000 },
+      { v: fmt(origin) + "/s", l: "reads that miss cache → DB", h: origin > 5000 ? "🔥 replicas can't keep up → raise the hit rate" : "fine for 2–3 read replicas", pct: origin / 100, hot: origin > 5000 },
+      { v: fmt(pings) + "/s", l: "rider location pings", h: "~10× lighter than Uber", pct: pings / 2000, hot: pings > 200000 },
+      { v: fmt(v.orders * 4), l: "Kafka order events / day", h: "~4 transitions per order, boring" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "PostgreSQL", verdict: "yes", tag: "PICK · ORDERS", why: "The order is a money-grade state machine: transactions, conditional updates, joins for disputes. ~100 orders/s is easy for one primary." },
+    { name: "Redis", verdict: "side", tag: "CACHE + GEO", why: "Menu JSON per restaurant (invalidate on edit) and a GEO set of free riders. Losing it is slow, never wrong." },
+    { name: "CDN", verdict: "side", tag: "EDGE", why: "Images and restaurant pages. Most browse traffic never reaches our servers." },
+    { name: "Elasticsearch", verdict: "side", tag: "SEARCH", why: "\"biryani near me\" needs text + geo + filters. Fed from Postgres by CDC; never the source of truth." },
+    { name: "Kafka", verdict: "side", tag: "EVENTS", why: "<code>order.events</code> keyed by order_id: restaurant, rider, tracking and payouts each consume at their pace, with replay for disputes." },
+    { name: "Cassandra / MongoDB", verdict: "no", tag: "NO (orders)", why: "No multi-row transactions or reliable compare-and-set across the order and its outbox. Two actors racing on one order needs exactly that." },
+  ],
+  tables: [
+    { name: "menu_items", store: "PG", short: "the catalog", purpose: "Every dish of every restaurant. Written by restaurants a few times a day, read through the cache everywhere else.",
+      cols: [["item_id", "BIGINT", "", "PK"], ["restaurant_id", "BIGINT", "", "FK"], ["name", "TEXT", "Paneer bowl"], ["price", "INT", "paise, the <b>server</b> price", "CHECK"], ["in_stock", "BOOLEAN", "toggled by the kitchen"], ["menu_version", "INT", "bumped on edit → busts the cache"]],
+      rows: [["item_id", "restaurant", "name", "price", "in_stock"], ["501", "spice_hut", "Paneer bowl", "35000", "true"], ["502", "spice_hut", "Dal makhani", "26000", "false"]],
+      note: "Index <code>(restaurant_id)</code>. Search lives in Elasticsearch, fed by CDC from this table." },
+    { name: "orders", store: "PG", short: "the state machine", purpose: "One row per order. PK = the client's idempotency key. <b>Every</b> change is <code>UPDATE … WHERE status = 'expected'</code>, so only one actor wins.",
+      cols: [["order_id", "VARCHAR(32)", "= key made by the app", "PK"], ["customer_id", "BIGINT", "", "FK"], ["restaurant_id", "BIGINT", "", "FK"], ["rider_id", "BIGINT NULL", "set on assign", "FK"], ["total", "INT", "server-priced, paise", "CHECK"], ["status", "ENUM", "PAYMENT_PENDING → PLACED → ACCEPTED → PICKED_UP → DELIVERED | CANCELLED"], ["status_at", "TIMESTAMPTZ", "when it entered this status"]],
+      rows: [["order_id", "restaurant", "rider", "status", "total"], ["ord_5d1", "spice_hut", "arjun", "PICKED_UP", "35000"], ["ord_6e2", "dosa_co", "NULL", "PLACED", "22000"]],
+      note: "Index <code>(status, status_at)</code> is what every sweeper scans: \"PLACED for more than 2 min\". Items go in an <code>order_items</code> child table (omitted)." },
+    { name: "outbox", store: "PG", short: "events to send", purpose: "Written in the <b>same transaction</b> as each status change. A relay publishes to Kafka. Kafka down never loses an event.",
+      cols: [["id", "BIGSERIAL", "", "PK"], ["order_id", "VARCHAR(32)", "", "FK"], ["event", "TEXT", "order.placed / accepted / picked / delivered"], ["sent_at", "TIMESTAMPTZ NULL", "NULL = not yet sent"]],
+      note: "Partial index <code>WHERE sent_at IS NULL</code>." },
+    { name: "payouts", store: "PG", short: "the money split", purpose: "On <code>order.delivered</code>: restaurant share, rider payout, platform fee. UNIQUE (order_id, party) makes a duplicate event harmless.",
+      cols: [["order_id", "VARCHAR(32)", "", "FK"], ["party", "ENUM", "RESTAURANT · RIDER · PLATFORM", "UNIQUE"], ["amount", "INT", "paise", "CHECK"], ["created_at", "TIMESTAMPTZ", ""]],
+      rows: [["order_id", "party", "amount"], ["ord_5d1", "RESTAURANT", "28000"], ["ord_5d1", "RIDER", "4500"], ["ord_5d1", "PLATFORM", "2500"]],
+      note: "UNIQUE is on <code>(order_id, party)</code>. Sum must equal <code>orders.total</code>; recon checks it." },
+    { name: "menu:{restaurant_id}", store: "Redis", short: "menu cache", purpose: "The full menu as JSON, keyed with its version. Read path: CDN → Redis → (rarely) Postgres replica.",
+      cols: [["key", "menu:spice_hut:v41", ""], ["value", "menu JSON", "~20 KB"], ["TTL", "1h + delete on edit", ""]],
+      note: "On a miss, only one request rebuilds it (single-flight lock) so a hot restaurant can't stampede the DB." },
+    { name: "geo:riders:{city}", store: "Redis", short: "free riders near", purpose: "Uber-lite: <code>GEOADD</code> on each rider ping, <code>GEOSEARCH</code> near the restaurant at assign time. Plus <code>rider:{id}:state</code> (FREE / OFFERED / ASSIGNED).",
+      cols: [["key", "geo:riders:blr", ""], ["member", "rider_id", ""], ["state key", "rider:arjun:state = FREE", "Lua CAS, 10s TTL on OFFERED"]],
+      note: "Lost? Pings refill it in seconds. The <code>orders.rider_id</code> column is the truth." },
+  ],
+});
+
+/* ───── journey ───── */
+const PH = "📱 Neha's phone", R = "⚡ Redis", P = "🗄️ Postgres", G = "💳 Gateway", K = "🌊 Kafka", T = "🍳 Spice Hut tablet", A = "🛵 Arjun";
+SD.journey(document.getElementById("journey"), {
+  key: "zomato",
+  hops: [
+    { id: "capp", icon: "📱", name: "Customer app", sub: "makes the order key", type: "client", about: {
+        what: "Neha's phone. Browses menus, builds a cart, and <b>makes order key O</b> when she taps Place order. Every retry sends the same O.",
+        why: "Only the client knows \"same tap again\". The key stops a double tap from placing (and charging) two orders.",
+        fails: "Network drops mid-checkout: the app retries with the same O or asks <code>GET /orders/O</code>. Never a second order.",
+        analogy: "A token number at a food court counter." } },
+    { id: "menu", icon: "📚", name: "CDN + menu cache", sub: "99% of traffic", type: "cache", about: {
+        what: "Images and pages on the CDN; each restaurant's menu JSON in Redis, keyed by version. Nearly all browsing ends here.",
+        why: "Menus change a few times a day but are read ~1,000× more. Caching them is the free win that keeps Postgres calm at lunch.",
+        fails: "Redis dies: reads fall back to a Postgres replica, with one rebuild per menu (single-flight) so the DB isn't stampeded. Slower, never wrong.",
+        analogy: "Printed menus on every table. You only ask the kitchen when the menu changes." } },
+    { id: "order", icon: "⚙️", name: "Order Service", sub: "price · place", type: "service", about: {
+        what: "Re-prices the cart from <code>menu_items</code>, checks stock, creates the order, runs the payment, and moves the order to PLACED.",
+        why: "One service owns order creation so price, payment and status can't disagree. The <b>client price is never trusted</b>.",
+        fails: "Stateless pods; the order row in Postgres holds the state. A sweeper finishes orders stuck in PAYMENT_PENDING.",
+        analogy: "The cashier who checks today's price list, not the one in your hand." } },
+    { id: "pay", icon: "💳", name: "Payment gateway", sub: "outside us", type: "special", about: {
+        what: "Charges Neha ₹350 with idempotency key O (UPI, card, wallet).",
+        why: "Prepaid means <b>no order exists without money</b>. That kills \"food cooked, never paid\" by design.",
+        fails: "Timeout means <b>unknown</b>. Never charge again with a new key; poll status with O. Webhooks arrive late; recon matches them by O.",
+        analogy: "Paying at the counter before they start cooking." } },
+    { id: "db", icon: "🗄️", name: "Postgres", sub: "the order truth", type: "db", about: {
+        what: "menu_items, orders, outbox, payouts. Every status change is a conditional update plus an outbox row, in one transaction.",
+        why: "Three apps and a sweeper all touch one order. Only a DB with transactions and compare-and-set keeps them from both \"winning\".",
+        fails: "Primary fails over in ~20s. In-flight transactions roll back cleanly. Callers retry; the <code>WHERE status</code> guard makes retries safe.",
+        analogy: "The order docket pinned in the kitchen. Everyone works off the same slip." } },
+    { id: "kafka", icon: "🌊", name: "Outbox → Kafka", sub: "event backbone", type: "queue", about: {
+        what: "<code>order.events</code> keyed by order_id: placed, accepted, ready, picked, delivered. Restaurant, rider, tracking and payouts all consume it.",
+        why: "Three apps need the same story in the same order. Events give replay for disputes and make timeouts easy to spot.",
+        fails: "Kafka down: events wait in the outbox table; orders keep moving. Duplicates happen (at-least-once), so every consumer is idempotent.",
+        analogy: "The kitchen bell plus a printed ticket. Everyone hears it; the ticket is the proof." } },
+    { id: "rest", icon: "🍳", name: "Restaurant tablet", sub: "accept · cook", type: "client", about: {
+        what: "Spice Hut's tablet rings on <code>order.placed</code>. Staff tap Accept, then Ready.",
+        why: "The biggest SLA risk: a busy kitchen or dead Wi-Fi means the food never starts. So we push on several channels.",
+        fails: "No answer: SMS, then an automated call, then a human call at 5 min, then cancel + refund at 8 min. The sweeper drives it.",
+        analogy: "A waiter shouting an order into a noisy kitchen, then walking in if nobody answers." } },
+    { id: "sweep", icon: "⏰", name: "SLA sweeper", sub: "the guarantee", type: "workers", about: {
+        what: "Every 30s it scans <code>(status, status_at)</code>: PLACED too long, rider silent, payment stuck. It escalates or fixes each one.",
+        why: "Push notifications <b>optimize</b>; sweepers <b>guarantee</b>. Without it, one lost event means a silent, stuck order.",
+        fails: "Runs as 2 pods with a leader lease. A missed run is caught next tick because the query is idempotent.",
+        analogy: "A floor manager walking past every table every few minutes." } },
+    { id: "assign", icon: "🎯", name: "Rider assignment", sub: "Uber-lite", type: "service", about: {
+        what: "Near READY, finds the nearest FREE rider via Redis GEO, flips them to OFFERED with a Lua CAS (10s TTL), and pushes the offer.",
+        why: "Assigning at READY means no rider idles 15 min at the counter. Batching lets one rider carry two orders on the same route.",
+        fails: "No rider near: widen the radius, add a peak incentive. Offer ignored: TTL frees the rider, offer the next one.",
+        analogy: "A dispatcher calling the nearest free delivery boy when the food is almost packed." } },
+    { id: "rider", icon: "🛵", name: "Rider app", sub: "pickup · drop", type: "client", about: {
+        what: "Arjun's phone: pings location every 4–5s, accepts offers, marks Picked up and Delivered.",
+        why: "Rider pings feed both assignment and Neha's live tracking map.",
+        fails: "Rider goes silent: the sweeper sees no pings, and the order is re-assigned with a CAS that swaps the rider only if it's still him.",
+        analogy: "A courier with a walkie-talkie checking in." } },
+  ],
+  initial: {
+    [PH + " › screen"]: "Cart: Paneer bowl ₹340",
+    [R + " › menu:spice_hut"]: "v41 cached",
+    [P + " › orders[O]"]: "empty",
+    [G + " › charge[O]"]: "empty",
+    [K + " › order.events"]: "empty",
+    [T + " › screen"]: "idle",
+    [A + " › state"]: "FREE",
+    [P + " › payouts[O]"]: "empty",
+  },
+  happy: [
+    /*0*/ { hop: "capp", text: "Neha opens Spice Hut. Photos come from the CDN; she adds a <b>Paneer bowl</b> (₹340 on her stale screen)." },
+    /*1*/ { hop: "menu", text: "Menu read from <code>menu:spice_hut:v41</code> in ~1ms. Postgres never sees browsing." },
+    /*2*/ { hop: "capp", text: "She taps <b>Place order</b>. The app makes key <code>O = ord_5d1</code>.", set: { [PH + " › screen"]: "⏳ Placing order" } },
+    /*3*/ { hop: "order", text: "Server re-prices from <code>menu_items</code>: the bowl is now <b>₹350</b>. Neha sees it and confirms.", set: { [PH + " › screen"]: "Confirm ₹350 ✓" } },
+    /*4*/ { hop: "db", text: "<code>INSERT orders(O, PAYMENT_PENDING, ₹350)</code>. PK = O, so a second tap can't make a second order.", set: { [P + " › orders[O]"]: "PAYMENT_PENDING" } },
+    /*5*/ { hop: "pay", text: "Charge ₹350 with idempotency key O → <b>SUCCESS</b>.", set: { [G + " › charge[O]"]: "₹350 SUCCESS" } },
+    /*6*/ { hop: "db", text: "One transaction: <code>UPDATE … SET status='PLACED' WHERE id=O AND status='PAYMENT_PENDING'</code> + outbox row.", set: { [P + " › orders[O]"]: "PLACED", [PH + " › screen"]: "✓ Order placed" } },
+    /*7*/ { hop: "kafka", text: "The relay publishes <code>order.placed</code> and marks the outbox row sent.", set: { [K + " › order.events"]: "placed" } },
+    /*8*/ { hop: "rest", text: "Spice Hut's tablet rings. Staff tap <b>Accept</b> → CAS PLACED → ACCEPTED, prep 12 min.", set: { [T + " › screen"]: "🔥 Cooking ord_5d1", [P + " › orders[O]"]: "ACCEPTED", [K + " › order.events"]: "placed, accepted", [PH + " › screen"]: "🍳 Restaurant is cooking" } },
+    /*9*/ { hop: "sweep", text: "The sweeper's 30s scan: no order PLACED for over 2 min. Nothing to chase." },
+    /*10*/{ hop: "assign", text: "5 min before READY: <code>GEOSEARCH</code> near Spice Hut → <b>Arjun</b>, 600m. Lua CAS FREE → OFFERED (10s).", set: { [A + " › state"]: "OFFERED:O (10s)" } },
+    /*11*/{ hop: "rider", text: "Arjun accepts. <code>UPDATE orders SET rider=arjun WHERE id=O AND rider IS NULL</code> → 1 row.", set: { [A + " › state"]: "ASSIGNED:O", [P + " › orders[O]"]: "ACCEPTED · rider arjun" } },
+    /*12*/{ hop: "rider", text: "Food ready, Arjun taps <b>Picked up</b>. Neha's map follows his pings over a websocket.", set: { [P + " › orders[O]"]: "PICKED_UP", [A + " › state"]: "PICKED_UP:O", [K + " › order.events"]: "… ready, picked", [T + " › screen"]: "✓ Handed over", [PH + " › screen"]: "🛵 Arjun · 8 min" } },
+    /*13*/{ hop: "capp", text: "Arjun taps Delivered. Neha sees <b>✓ Delivered in 28 min</b>.", set: { [P + " › orders[O]"]: "DELIVERED", [A + " › state"]: "FREE", [K + " › order.events"]: "… picked, delivered", [PH + " › screen"]: "✓ Delivered · 28 min" } },
+    /*14*/{ hop: "kafka", text: "<code>order.delivered</code> → three payout consumers, idempotent by (order_id, party).", set: { [P + " › payouts[O]"]: "Spice Hut ₹280 · Arjun ₹45 · fee ₹25" } },
+  ],
+  failures: [
+    { id: "menudown", hop: "menu", title: "Menu cache dies", at: 1, resume: 2, steps: [
+      { hop: "menu", kind: "bad", text: "The Redis node holding menus dies at 1pm.", set: { "down:menu": true, [R + " › menu:spice_hut"]: "unreachable" } },
+      { hop: "db", kind: "retry", text: "Fall back to a Postgres read replica. <b>Single-flight</b>: 1,000 people opening Spice Hut cause one DB read, not 1,000." },
+      { hop: "menu", kind: "fix", text: "A replica is promoted; the menu is written back.", set: { "down:menu": false, [R + " › menu:spice_hut"]: "v41 cached" } },
+    ]},
+    { id: "doubletap", hop: "capp", title: "Neha taps twice", at: 4, resume: 4, steps: [
+      { hop: "capp", kind: "bad", text: "Slow network, she taps Place order again. A <b>second request with the same O</b>." },
+      { hop: "db", kind: "fix", text: "Only one <code>INSERT orders(O)</code> wins; the other hits the <b>PK</b> and returns the same order. One charge, one bowl." },
+      { hop: "order", kind: "info", text: "The first request carries on ↓" },
+    ]},
+    { id: "soldout", hop: "order", title: "Item sold out at checkout", at: 3, steps: [
+      { hop: "order", kind: "bad", text: "Re-pricing finds <code>in_stock = false</code>: the kitchen just ran out." },
+      { hop: "order", kind: "info", text: "Checked <b>before</b> any order row or charge exists, so there's nothing to undo." },
+      { hop: "capp", kind: "fix", text: "\"Paneer bowl just sold out.\" Cart updated; Neha picks something else.", set: { [PH + " › screen"]: "✗ Item sold out" } },
+    ]},
+    { id: "paytimeout", hop: "pay", title: "Payment times out (unknown)", at: 5, resume: 6, steps: [
+      { hop: "pay", kind: "bad", text: "The gateway doesn't answer in 10s. <b>Was Neha charged? We don't know.</b>", set: { "down:pay": true, [G + " › charge[O]"]: "unknown" } },
+      { hop: "order", kind: "info", text: "<b>Never charge again with a new key.</b> The order stays PAYMENT_PENDING; Neha sees \"confirming payment\".", set: { [PH + " › screen"]: "⏳ Confirming payment" } },
+      { hop: "pay", kind: "retry", text: "Poll the status API with key O, with backoff. Or the webhook arrives first. Either way, same answer.", set: { "down:pay": false } },
+      { hop: "pay", kind: "fix", text: "Answer: SUCCESS. (FAILED → mark the order FAILED, nothing cooked. Unknown for 15 min → auto-refund if it later settles.)", set: { [G + " › charge[O]"]: "₹350 SUCCESS" } },
+    ]},
+    { id: "pgdown", hop: "db", title: "Postgres fails after the charge", at: 6, resume: 7, steps: [
+      { hop: "db", kind: "bad", text: "Money taken, then the primary dies before PLACED is saved. <b>\"Paid but no order\"</b> is the danger.", set: { "down:db": true } },
+      { hop: "order", kind: "info", text: "The row still says PAYMENT_PENDING and the gateway has key O. Nothing is lost, only paused." },
+      { hop: "order", kind: "retry", text: "Retry the same CAS with backoff. The sweeper also picks up PAYMENT_PENDING orders older than 1 min." },
+      { hop: "db", kind: "fix", text: "New primary (~20s): <code>WHERE status='PAYMENT_PENDING'</code> → 1 row → PLACED + outbox.", set: { "down:db": false, [P + " › orders[O]"]: "PLACED", [PH + " › screen"]: "✓ Order placed" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka down", at: 7, resume: 8, steps: [
+      { hop: "kafka", kind: "bad", text: "Kafka is down. The relay can't publish <code>order.placed</code>.", set: { "down:kafka": true } },
+      { hop: "db", kind: "info", text: "The event sits safely in the <b>outbox</b>, written with the order. Neha already sees ✓." },
+      { hop: "kafka", kind: "fix", text: "Kafka returns; the relay publishes. Consumers dedupe by event id, so a double send is harmless.", set: { "down:kafka": false, [K + " › order.events"]: "placed" } },
+    ]},
+    { id: "restsilent", hop: "rest", title: "Restaurant doesn't answer", at: 8, resume: 9, steps: [
+      { hop: "rest", kind: "bad", text: "The tablet is offline (Wi-Fi died). The order sits in PLACED. Food isn't cooking.", set: { "down:rest": true, [T + " › screen"]: "offline" } },
+      { hop: "sweep", kind: "retry", text: "2 min: the sweeper sees PLACED too long → SMS + automated call to Spice Hut." },
+      { hop: "sweep", kind: "retry", text: "5 min: a support agent calls the manager." },
+      { hop: "rest", kind: "fix", text: "Manager accepts by phone; support taps Accept → CAS PLACED → ACCEPTED. (No answer by 8 min → cancel + refund.)", set: { "down:rest": false, [T + " › screen"]: "🔥 Cooking (via call)", [P + " › orders[O]"]: "ACCEPTED", [K + " › order.events"]: "placed, accepted", [PH + " › screen"]: "🍳 Restaurant is cooking" } },
+    ]},
+    { id: "sweepdown", hop: "sweep", title: "Sweeper pod dies", at: 9, resume: 10, steps: [
+      { hop: "sweep", kind: "bad", text: "The active sweeper dies. For a moment, nobody is watching timeouts.", set: { "down:sweep": true } },
+      { hop: "sweep", kind: "retry", text: "The standby grabs the leader lease after it expires (~15s)." },
+      { hop: "sweep", kind: "fix", text: "Its first scan uses the same <code>(status, status_at)</code> query, so <b>nothing missed is lost</b>; it's just found 15s later.", set: { "down:sweep": false } },
+    ]},
+    { id: "norider", hop: "assign", title: "No free rider nearby", at: 10, resume: 11, steps: [
+      { hop: "assign", kind: "bad", text: "1pm spike: <b>0 FREE riders</b> within 2 km of Spice Hut." },
+      { hop: "assign", kind: "retry", text: "Retry every 20s with a wider radius; offer a peak bonus in this zone; try stacking with a rider already heading here." },
+      { hop: "assign", kind: "fix", text: "Arjun finishes a drop nearby and turns FREE. CAS → OFFERED.", set: { [A + " › state"]: "OFFERED:O (10s)" } },
+    ]},
+    { id: "riderlost", hop: "rider", title: "Rider goes silent", at: 12, steps: [
+      { hop: "rider", kind: "bad", text: "Arjun's phone dies on the way to Spice Hut. <b>No pings for 3 min.</b>", set: { "down:rider": true, [A + " › state"]: "ASSIGNED:O (silent 3m)" } },
+      { hop: "sweep", kind: "info", text: "The sweeper flags: assigned rider, no pings, food almost ready." },
+      { hop: "assign", kind: "retry", text: "Offer the order to the next nearest rider, <b>Kiran</b>. She accepts." },
+      { hop: "db", kind: "fix", text: "<code>UPDATE orders SET rider=kiran WHERE id=O AND rider=arjun AND status='ACCEPTED'</code> → 1 row. Arjun's later taps will match 0 rows.", set: { [P + " › orders[O]"]: "ACCEPTED · rider kiran", [A + " › state"]: "OFFLINE" } },
+    ]},
+    { id: "dupdelivered", hop: "kafka", title: "order.delivered sent twice", at: 14, steps: [
+      { hop: "kafka", kind: "bad", text: "The payout consumer crashed after paying but before saving its offset. <b>Kafka re-delivers</b> order.delivered." },
+      { hop: "db", kind: "fix", text: "<code>INSERT payouts(O, RESTAURANT, …)</code> hits <b>UNIQUE (order_id, party)</b> → skipped. Same for RIDER and PLATFORM.", set: { [P + " › payouts[O]"]: "Spice Hut ₹280 · Arjun ₹45 · fee ₹25" } },
+      { hop: "kafka", kind: "info", text: "Kafka is at-least-once. <b>The consumer, not Kafka, provides exactly-once</b>." },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Order O has been PLACED for 8 minutes. The sweeper decides to <b>cancel + refund</b>. At the same instant, Spice Hut finally taps <b>Accept</b>.",
+  lanes: { a: "🍳 Restaurant: Accept", b: "⏰ Sweeper: Cancel" },
+  row: "orders WHERE id = O", initial: { status: "PLACED", refund: "none", lock: null },
+  strategies: [
+    { name: "Read → check → write", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT status</code> → PLACED" },
+      { lane: "b", text: "<code>SELECT status</code> → PLACED" },
+      { lane: "a", text: "PLACED ✓ → <code>SET status='ACCEPTED'</code>", set: { status: "ACCEPTED" } },
+      { lane: "b", kind: "bad", text: "PLACED ✓ <b>(stale)</b> → <code>SET status='CANCELLED'</code> + refund", set: { status: "CANCELLED", refund: "₹350 sent" } },
+      { lane: "a", kind: "bad", text: "Kitchen starts cooking a refunded order 😱" },
+    ], verdict: "💥 Food cooked, money refunded, nobody delivers it. Both actors \"won\"." },
+    { name: "SELECT … FOR UPDATE", tag: "good", steps: [
+      { lane: "a", text: "Lock row → PLACED", set: { lock: "restaurant" } },
+      { lane: "b", kind: "retry", text: "Lock row → ⏳ waits" },
+      { lane: "a", kind: "ok", text: "→ ACCEPTED, COMMIT", set: { status: "ACCEPTED", lock: null } },
+      { lane: "b", kind: "ok", text: "Gets lock → sees ACCEPTED → don't cancel" },
+    ], verdict: "✅ Correct. Costs a held lock and a round trip, and every code path must remember to lock first." },
+    { name: "CAS: WHERE status = 'PLACED'", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET status='ACCEPTED' WHERE id=O AND status='PLACED'</code> → <b>1 row</b>", set: { status: "ACCEPTED" } },
+      { lane: "b", kind: "ok", text: "<code>UPDATE … SET status='CANCELLED' WHERE id=O AND status='PLACED'</code> → <b>0 rows</b> → no refund" },
+    ], verdict: "🏆 Check and write in one statement. Exactly one actor wins, and the refund only runs <b>if the cancel's update hit a row</b>. Same rule on every transition." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Kafka delivers <code>order.delivered</code> for O to two payout workers (a rebalance mid-flight). Both try to pay Spice Hut ₹280.",
+  lanes: { a: "💰 Worker 1", b: "💰 Worker 2 (redelivery)" },
+  row: "payouts WHERE order_id = O AND party = RESTAURANT", initial: { rows: "0", "Spice Hut paid": "0×" },
+  strategies: [
+    { name: "Check if paid, then pay", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT … </code> → none" },
+      { lane: "b", text: "<code>SELECT … </code> → none" },
+      { lane: "a", text: "INSERT + pay ₹280", set: { rows: "1", "Spice Hut paid": "1×" } },
+      { lane: "b", kind: "bad", text: "INSERT + pay ₹280", set: { rows: "2", "Spice Hut paid": "2× 😱" } },
+    ], verdict: "💥 Restaurant paid twice. The gap between check and insert is the bug." },
+    { name: "Redis SET NX per event", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET paid:O:REST NX</code> → OK → pay", set: { rows: "1", "Spice Hut paid": "1×" } },
+      { lane: "b", kind: "ok", text: "<code>SET … NX</code> → nil → skip" },
+    ], verdict: "✅ Fast. But a Redis failover can drop the key between the two deliveries, and then both pay." },
+    { name: "UNIQUE (order_id, party)", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>INSERT payouts(O, RESTAURANT, 28000)</code> → ✓, pay with key <code>O:RESTAURANT</code>", set: { rows: "1", "Spice Hut paid": "1×" } },
+      { lane: "b", kind: "ok", text: "<code>INSERT …</code> → <b>duplicate key</b> → skip" },
+    ], verdict: "🏆 The database refuses the second row, and the bank transfer reuses the same key. Kafka is at-least-once; <b>the consumer makes it exactly-once</b>." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "📚 Menus at lunch", bad: "Every menu view queries Postgres. Lunch takes it down.", good: "Redis cache with a TTL. A hot restaurant's miss can stampede the DB.", great: "<b>CDN + versioned Redis key</b>, bust on edit, single-flight rebuild. Origin sees edits, not views." },
+  { name: "🛒 Placing the order", bad: "Trust the cart price, create order, then charge. Double taps, wrong prices, unpaid orders.", good: "Idempotency key per tap + server re-pricing.", great: "Key + server price + <b>prepaid before PLACED</b>, status check on payment timeout. No order without money." },
+  { name: "🍳 Silent restaurant", bad: "Push once and hope. The food never starts.", good: "App + tablet + SMS push.", great: "Multi-channel push <b>plus a sweeper</b>: call at 5 min, cancel + refund at 8 min. Notifications optimize, sweepers guarantee." },
+  { name: "🛵 Rider assignment", bad: "Assign at order time. Riders wait 15 min at counters.", good: "Assign near READY with Lua CAS on rider state + 10s offer TTL.", great: "Near READY, <b>batch and stack</b> two orders on one route; reassign with a CAS on the old rider id." },
+  { name: "🔀 Keeping 3 apps in sync", bad: "Each service calls the others directly. One slow call and the screens disagree.", good: "Events, but written to Kafka separately from the DB. A crash in between loses one.", great: "<b>Order row is the truth</b>; outbox → Kafka; every screen is a projection. Consistent by construction." },
+  { name: "⚡ 10-min grocery", bad: "Build a new system.", good: "Reuse the order flow with tighter timeouts.", great: "Same design: <b>dark store = restaurant</b> with 2–4 min prep, riders pre-parked there. Same architecture, faster clock." },
+]);
+</script>
+</body>
+</html>

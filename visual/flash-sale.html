@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flash Sale: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">⚡ Flash Sale</div>
+  <a class="notes" href="flash-sale-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>1M people. 50K phones.<br>Never sell one twice.</h1>
+  <p>Selling is easy. The interview is about <b>who gets to try</b> before <b>who gets the item</b>, while a million phones hit Buy in the same second.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>admission control + atomic stock</b></span><span class="pill">🧭 pairs with: bookmyshow · payments-upi</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"50K phones, 1M people, 5 minutes, nobody oversold, nobody charged twice."</i> Then ask the questions below.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🛍️">Browse the sale page (same for everyone)</li><li data-i="🚪">Virtual waiting room at T=0</li><li data-i="⏳">Reserve, then pay within 10 min</li><li data-i="↩️">Unpaid holds expire, stock returns</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="🛡️"><b>Zero oversell</b>, ever</li><li data-i="🌊">Survive 1M users in the first seconds</li><li data-i="⚖️">Fair: earlier in line, earlier to try</li><li data-i="🔁">Retries never double-charge</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="💳">Payment internals (reuse payments-upi)</li><li data-i="🚚">Shipping, returns</li><li data-i="🎯">Recommendations, catalog search</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">One item per user?</div><div class="b"><b>Yes.</b> A Redis set of buyers per sale blocks a second buy.</div></div></div>
+    <div class="flip"><div><div class="f">Fairness: first come, queue, or lottery?</div><div class="b">A <b>queue with waves</b>. People see the line move. Lottery only if demand is 100× stock.</div></div></div>
+    <div class="flip"><div><div class="f">Pay first, or hold then pay?</div><div class="b"><b>Hold for 10 min</b>, then pay. Unpaid holds expire and stock comes back.</div></div></div>
+    <div class="flip"><div><div class="f">Can the stock number on screen be stale?</div><div class="b">Yes, it is <b>advisory</b>. The real decision happens at reserve time, atomically.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: two storms, not one</h2>
+  <p class="sub">Drag the sliders. Storage is tiny. The red cards are the real limits.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    1M people arrive in ~10 seconds. If they all reach the stock row, <b>one row lock</b> serialises them at ~5K/s and everything times out. The waiting room turns that stampede into a trickle the arbiter can take. <b>Admission before inventory.</b></div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Two jobs, two stores. <b>Redis decides</b> (atomic, 100K+ ops/s). <b>Postgres records</b> (durable, for disputes and repair). Redis keys hold the live sale; two Postgres tables hold the truth. Nothing more is needed.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/flash-sale.html" title="flash-sale architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/flash-sale.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one buyer, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two requests, one item</h2>
+  <p class="sub">Step through tick by tick and watch the row in the middle. Same race each time; only the code changes.</p>
+  <span class="k">Race 1: two buyers, the last phone</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: pay at 10:09:59, expiry at 10:10:00</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🚪</span><b>Admission before inventory</b>: the waiting room turns 1M arrivals into a steady trickle.</div>
+    <div><span>🍪</span><b>Signed cookie</b> (HMAC) proves "your turn" with math, no DB lookup.</div>
+    <div><span>⚡</span><b>One Lua script</b>: check stock, check buyer, decrement, set hold. Oversell is impossible.</div>
+    <div><span>📮</span><b>Kafka buffers</b> orders; Postgres writes at its own pace. Lag shrinks the next wave.</div>
+    <div><span>⏰</span><b>Holds expire</b> via notify + delayed job + sweeper. The sweeper is the guarantee.</div>
+    <div><span>🧮</span><b>CAS on the order row</b> settles pay vs expiry. <b>Recon</b> rebuilds Redis from Postgres.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Admission before inventory: a waiting room with waves and a signed cookie. Redis decides atomically with one Lua script, Postgres records durably through Kafka. Holds are 10-minute promises with three expiry layers. Every race is settled by a conditional update on the order row, never by the clock. Oversell is prevented by atomicity; phantom sold-out is repaired by reconciliation."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const mins = s => s >= 60 ? (s / 60).toFixed(1) + " min" : Math.round(s) + " s";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "users", label: "People waiting at T=0", min: 100e3, max: 5e6, step: 100e3, value: 1e6, fmt },
+    { id: "stock", label: "Items for sale", min: 1e3, max: 500e3, step: 1e3, value: 50e3, fmt },
+    { id: "wave", label: "Admitted per wave (every 2s)", min: 1e3, max: 100e3, step: 1e3, value: 10e3, fmt },
+    { id: "conv", label: "Admitted users who press Buy", min: 10, max: 100, step: 10, value: 50, fmt: x => x + "%" },
+    { id: "poll", label: "Queue page poll interval", min: 2, max: 10, step: 1, value: 5, fmt: x => x + " s" },
+  ],
+  compute: v => {
+    const arrive = v.users / 10, polls = v.users / v.poll, writes = v.wave / 2 * v.conv / 100;
+    const sellout = v.stock / writes, lastWait = v.users / (v.wave / 2);
+    return [
+      { v: fmt(arrive) + "/s", l: "arrivals in the first 10s", h: "no DB survives this directly", pct: arrive / 1e3, hot: arrive > 20e3 },
+      { v: fmt(polls) + "/s", l: "queue polls", h: "same page for everyone → CDN answers it" },
+      { v: fmt(writes) + "/s", l: "reserve attempts", h: writes > 5e3 ? "🔥 over one row lock (~5K/s) → Redis Lua" : "a DB row could cope", pct: writes / 100, hot: writes > 5e3 },
+      { v: mins(sellout), l: "time to sell out", h: "at this wave size" },
+      { v: mins(lastWait), l: "wait for the last in line", h: lastWait > 1800 ? "too long: bigger waves or tell people early" : "acceptable", hot: lastWait > 1800 },
+      { v: (v.stock * 500 / 1e6).toFixed(0) + " MB", l: "order storage", h: "boring" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Redis", verdict: "yes", tag: "ARBITER", why: "Single-threaded, so a Lua script runs with nothing in between: check + decrement in one shot at 100K+ ops/s. (GoRedis benchmarked at 100K+ at PhonePe: say so.) AOF everysec may lose ~1s, so recon repairs it from Postgres." },
+    { name: "PostgreSQL", verdict: "yes", tag: "TRUTH", why: "Durable orders for payments, disputes and audit. The <code>UPDATE … WHERE status='PENDING'</code> settles pay vs expiry. Too slow to take the click storm on one hot row." },
+    { name: "Kafka", verdict: "side", tag: "BUFFER", why: "Absorbs the burst between Redis and Postgres. Lag sits on disk, not broker memory, and replay settles disputes. RabbitMQ is defensible; replay + burst headroom are the reasons." },
+    { name: "Postgres alone", verdict: "no", tag: "NO", why: "<code>UPDATE stock SET n=n-1 WHERE n&gt;0</code> is correct, but every buyer waits on <b>one row lock</b>. ~5K/s, then timeouts." },
+    { name: "Cassandra", verdict: "no", tag: "NO", why: "No atomic check-and-decrement across buyers. Last-write-wins on a counter = <b>oversell</b>." },
+  ],
+  tables: [
+    { name: "stock:{sale}", store: "Redis", short: "the live counter", purpose: "Items left. Only the Lua script touches it. The number users see is a cached copy; <b>this</b> is the one that decides.",
+      cols: [["key", "stock:evt42", ""], ["value", "INT", "49,999", "CHECK"], ["set by", "Lua DECR / recon SET", "never by app code directly"]],
+      rows: [["key", "value"], ["stock:evt42", "49999"]],
+      note: "One key per sale. Many sales at once = many keys, spread across the cluster by sale id." },
+    { name: "buyers:{sale}", store: "Redis", short: "one per user", purpose: "A set of user ids who already reserved. <code>SISMEMBER</code> inside the Lua script blocks a second buy.",
+      cols: [["key", "buyers:evt42", ""], ["members", "SET of user_id", "SADD is idempotent", "UNIQUE"], ["TTL", "sale end + 1 day", ""]],
+      rows: [["key", "members"], ["buyers:evt42", "riya, karan, …"]] },
+    { name: "hold:{order} · idem:{K}", store: "Redis", short: "timers + dup bounce", purpose: "<code>hold:o_9a1</code> lives 600s: its expiry is one of three release triggers. <code>idem:K</code> (SET NX, 24h) replays the first answer to a retried Buy.",
+      cols: [["hold:{order}", "user_id, EX 600", "keyspace notify on expiry (may be lost)"], ["idem:{K}", "IN_FLIGHT | COMPLETE:{json}", "K = order id, made by the app"]],
+      note: "Both are speed helpers. Postgres <code>orders.order_id</code> PK and <code>expires_at</code> are the guarantees." },
+    { name: "wr:{sale}", store: "Redis", short: "the waiting room", purpose: "Two integers. <code>next_token</code> (INCR per arrival) and <code>admitted_upto</code> (raised every 2s by one wave).",
+      cols: [["next_token", "INT", "your place in line"], ["admitted_upto", "INT", "everyone ≤ this may enter"]],
+      rows: [["next_token", "admitted_upto"], ["1000000", "250000"]] },
+    { name: "orders", store: "PG", short: "durable truth", purpose: "One row per reservation. Its PK <b>is</b> the idempotency key, so a redelivered Kafka event can't make a second row.",
+      cols: [["order_id", "VARCHAR(32)", "= K, made on the phone", "PK"], ["sale_id", "BIGINT", "", "FK"], ["user_id", "BIGINT", ""], ["status", "ENUM", "PENDING → CONFIRMED | CANCELLED", "CHECK"], ["expires_at", "TIMESTAMPTZ", "reserve time + 10 min"], ["payment_id", "TEXT NULL", ""]],
+      rows: [["order_id", "user", "status", "expires_at"], ["o_9a1", "riya", "CONFIRMED", "10:10:02"], ["o_9a2", "karan", "PENDING", "10:10:03"]],
+      note: "<code>UNIQUE(sale_id, user_id)</code> backs up the Redis buyer set. Index <code>(status, expires_at)</code> powers the sweeper." },
+    { name: "sales", store: "PG", short: "the sale config", purpose: "Total stock and start time. Recon uses it: <code>stock = total − COUNT(live orders)</code>.",
+      cols: [["sale_id", "BIGINT", "", "PK"], ["sku", "TEXT", "phone model"], ["total_stock", "INT", "50,000", "CHECK"], ["starts_at", "TIMESTAMPTZ", ""]],
+      rows: [["sale_id", "sku", "total", "starts_at"], ["evt42", "MI-14", "50000", "10:00"]] },
+  ],
+});
+
+/* ───── journey ───── */
+const PH = "📱 Riya's phone", WR = "🚪 Waiting room", R = "⚡ Redis", K = "📮 Kafka", P = "🗄️ Postgres";
+SD.journey(document.getElementById("journey"), {
+  key: "flash-sale",
+  hops: [
+    { id: "app", icon: "📱", name: "Riya's app", sub: "makes the key", type: "client", about: {
+        what: "The phone. It shows the sale, waits in line, and <b>creates the order key K when Riya taps Buy</b>. Retries reuse K.",
+        why: "Only the phone knows \"same tap again\" versus \"new tap\". With K, a retry after a lost reply gets the first answer back.",
+        fails: "Network drops after reserving. The app retries with the same K and gets the cached answer. No second item.",
+        analogy: "A numbered coupon. Show it twice, still one phone." } },
+    { id: "cdn", icon: "🌐", name: "CDN", sub: "absorbs reads", type: "special", about: {
+        what: "Edge servers near users. They serve the sale page and the queue page, which are the <b>same for everyone</b>.",
+        why: "95% of traffic is reading. If it reached our servers, they'd die before anyone bought anything.",
+        fails: "A cold cache at T=0 sends everyone to origin. Fix: pre-warm before the sale and let one request refill while others wait.",
+        analogy: "Printed flyers at the door, so nobody needs to ask the shopkeeper." } },
+    { id: "wr", icon: "🚪", name: "Waiting room", sub: "who may try", type: "service", about: {
+        what: "Two counters. Each arrival gets <code>INCR next_token</code>. Every 2s, <code>admitted_upto</code> rises by one wave. Your turn → a <b>signed cookie</b>.",
+        why: "It decides <b>who gets to try</b>, separate from <b>who succeeds</b>. 1M arrivals become ~5K buyers per second.",
+        fails: "Synchronised polls hammer it. Fix: the status page comes from CDN and phones poll with random 3–7s jitter.",
+        analogy: "A token machine at a busy bakery. Wait for your number." } },
+    { id: "api", icon: "⚙️", name: "Purchase API", sub: "cookie · idem", type: "service", about: {
+        what: "Checks the cookie by recomputing its HMAC (no DB call), rate limits, then <code>SET idem:K NX</code> to bounce repeats.",
+        why: "No cookie = not your turn → back to the queue. Idempotency here is the PhonePe SETNX + TTL + body fingerprint story.",
+        fails: "Stateless pods behind a load balancer. One dying is invisible; the app retries with the same K.",
+        analogy: "The bouncer who checks the stamp on your hand." } },
+    { id: "redis", icon: "⚡", name: "Redis (arbiter)", sub: "Lua decides", type: "cache", about: {
+        what: "One Lua script: stock > 0? user not in buyers? Then <code>DECR</code>, <code>SADD</code>, set a 10-min hold. All or nothing.",
+        why: "Redis runs one script at a time, so there's no gap between check and take. That's why oversell is impossible.",
+        fails: "Replica promotes in seconds. Finished scripts were atomic; at most ~1s of decrements may be lost. Recon rebuilds from Postgres.",
+        analogy: "One cashier with one drawer. Nobody can grab the last phone while she counts." } },
+    { id: "kafka", icon: "📮", name: "Kafka", sub: "shock absorber", type: "queue", about: {
+        what: "The API writes <code>order.created</code> here after Redis says yes. Consumers read at the database's pace.",
+        why: "Burst of 5K/s in, steady writes out. Lag sits on disk and is our backpressure signal. Replay settles disputes.",
+        fails: "A broker dies: a replica becomes leader and the producer retries. If an event is truly lost, recon returns the item.",
+        analogy: "A tray of order slips the kitchen works through." } },
+    { id: "consumer", icon: "🔧", name: "Order consumer", sub: "writes orders", type: "workers", about: {
+        what: "Reads events and runs <code>INSERT … ON CONFLICT (order_id) DO NOTHING</code>. About 200ms behind Redis.",
+        why: "Kafka delivers at least once, so the consumer must be idempotent. The PK on order_id makes repeats harmless.",
+        fails: "Falls behind? Fine, events wait in Kafka. Add consumers (up to partition count) and shrink the next wave.",
+        analogy: "A clerk copying slips into the ledger. Same slip twice? Skip it." } },
+    { id: "db", icon: "🗄️", name: "Postgres", sub: "the record", type: "db", about: {
+        what: "<code>orders</code> with status and <code>expires_at</code>, plus <code>sales</code> with total stock.",
+        why: "Payments, refunds and disputes need a durable record. Its conditional updates settle every race.",
+        fails: "Failover in ~20s. The consumer doesn't commit its Kafka offset, so it re-reads and inserts again safely.",
+        analogy: "The bound order book in the back office." } },
+    { id: "pay", icon: "💳", name: "Payment", sub: "confirm by CAS", type: "service", about: {
+        what: "Riya pays (the payments-upi design, unchanged). On success: <code>UPDATE orders SET status='CONFIRMED' WHERE status='PENDING'</code>.",
+        why: "The <code>WHERE status='PENDING'</code> makes it a compare-and-swap. Only one of pay or expiry can win.",
+        fails: "Payment lost the race to expiry → 0 rows updated → refund through the payment saga.",
+        analogy: "Paying at the counter only works if your reservation slip is still valid." } },
+    { id: "expiry", icon: "⏰", name: "Expiry + recon", sub: "the repair crew", type: "workers", about: {
+        what: "Three triggers release unpaid holds: Redis key-expiry notice, a delayed job, and a <b>sweeper</b> every 30s. Recon resets <code>stock = total − COUNT(live orders)</code>.",
+        why: "Notices can be lost. The sweeper reads <code>expires_at</code> from Postgres, so it needs no notice at all.",
+        fails: "It's a batch job. Late? It runs again. Release is idempotent (CAS), so running twice is harmless.",
+        analogy: "The shop assistant who puts unpaid items back on the shelf." } },
+  ],
+  initial: {
+    [PH + " › screen"]: "Sale starts in 0:10",
+    [WR + " › next / admitted"]: "0 / 0",
+    [R + " › stock:evt42"]: "50,000",
+    [R + " › buyers + hold"]: "empty",
+    [R + " › idem:o_9a1"]: "none",
+    [K + " › order.created"]: "none",
+    [P + " › orders[o_9a1]"]: "none",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "9:59:50. Riya opens the sale for the <b>MI-14 at ₹9,999</b>. Countdown on screen." },
+    /*1*/ { hop: "cdn", text: "The page comes from the CDN edge, pre-warmed. Our servers see nothing." },
+    /*2*/ { hop: "wr", text: "10:00:00. <code>INCR next_token</code> → <b>#214,733</b>. Riya's phone polls every 3–7s (random).", set: { [WR + " › next / admitted"]: "1.0M / 0", [PH + " › screen"]: "In line: #214,733" } },
+    /*3*/ { hop: "wr", text: "Waves of 10K every 2s. <code>admitted_upto</code> passes 214,733 → Riya gets a <b>signed cookie</b>.", set: { [WR + " › next / admitted"]: "1.0M / 220,000", [PH + " › screen"]: "Your turn! Buy" } },
+    /*4*/ { hop: "api", text: "Riya taps Buy. App makes <code>K = o_9a1</code>. API checks the cookie's HMAC, then <code>SET idem:K IN_FLIGHT NX</code> → OK.", set: { [R + " › idem:o_9a1"]: "IN_FLIGHT" } },
+    /*5*/ { hop: "redis", text: "Lua: stock > 0 ✓, Riya not in buyers ✓ → <code>DECR</code>, <code>SADD</code>, <code>hold:o_9a1 EX 600</code>. One atomic step.", set: { [R + " › stock:evt42"]: "49,999", [R + " › buyers + hold"]: "riya · hold 10 min" } },
+    /*6*/ { hop: "kafka", text: "API publishes <code>order.created(o_9a1)</code> and waits for the ack.", set: { [K + " › order.created"]: "o_9a1 queued" } },
+    /*7*/ { hop: "app", text: "Riya sees <b>Reserved! Pay within 10:00</b>. Total ~150ms.", set: { [R + " › idem:o_9a1"]: "COMPLETE ✓", [PH + " › screen"]: "Reserved, pay in 10:00" } },
+    /*8*/ { hop: "consumer", text: "Consumer reads the event, ~200ms behind Redis.", set: { [K + " › order.created"]: "consumed ✓" } },
+    /*9*/ { hop: "db", text: "<code>INSERT orders(o_9a1, PENDING, expires 10:10:02) ON CONFLICT DO NOTHING</code>.", set: { [P + " › orders[o_9a1]"]: "PENDING" } },
+    /*10*/{ hop: "pay", text: "Riya pays <b>₹9,999</b> through the payments flow. Bank says SUCCESS." },
+    /*11*/{ hop: "db", text: "<code>UPDATE orders SET status='CONFIRMED' WHERE id=o_9a1 AND status='PENDING'</code> → <b>1 row</b>.", set: { [P + " › orders[o_9a1]"]: "CONFIRMED" } },
+    /*12*/{ hop: "redis", text: "<code>DEL hold:o_9a1</code>. The phone is hers; no timer needed.", set: { [R + " › buyers + hold"]: "riya · no hold" } },
+    /*13*/{ hop: "app", text: "Riya sees <b>✓ Order confirmed</b>.", set: { [PH + " › screen"]: "✓ Order confirmed" } },
+    /*14*/{ hop: "expiry", text: "Sweeper finds nothing to release for o_9a1. Recon: 50,000 − live orders = Redis stock ✓." },
+  ],
+  failures: [
+    { id: "cdncold", hop: "cdn", title: "CDN cold at T=0", at: 1, resume: 2, steps: [
+      { hop: "cdn", kind: "bad", text: "The edge had no copy. Every phone's miss goes to origin at once: a <b>thundering herd</b>.", set: { "down:cdn": true } },
+      { hop: "app", kind: "retry", text: "Origin sheds load with 503. Phones retry after a random 1–3s, not all together." },
+      { hop: "cdn", kind: "fix", text: "One request refills the edge while the rest wait for it (singleflight). Lesson: <b>pre-warm before T=0</b>.", set: { "down:cdn": false } },
+    ]},
+    { id: "pollstorm", hop: "wr", title: "Queue poll storm", at: 2, resume: 3, steps: [
+      { hop: "wr", kind: "bad", text: "1M phones poll every exactly 5s. They line up into <b>waves of 1M requests</b>.", set: { "down:wr": true } },
+      { hop: "cdn", kind: "fix", text: "The \"how far is the line\" answer is the same for everyone → CDN caches it for 1s. Origin updates one integer." },
+      { hop: "app", kind: "fix", text: "Phones poll after a <b>random 3–7s</b>. Jitter breaks the rhythm.", set: { "down:wr": false } },
+    ]},
+    { id: "bot", hop: "api", title: "Bot skips the queue", at: 4, resume: 4, steps: [
+      { hop: "api", kind: "bad", text: "A bot calls the Buy API directly with a fake cookie saying <i>admitted</i>." },
+      { hop: "api", kind: "fix", text: "HMAC recomputed with our secret → mismatch → <b>302 back to the queue</b>. No DB call needed." },
+      { hop: "api", kind: "info", text: "Riya's real request carries on ↓" },
+    ]},
+    { id: "double", hop: "api", title: "Double tap Buy", at: 5, resume: 5, steps: [
+      { hop: "app", kind: "bad", text: "Riya taps twice. A second request with the <b>same K</b> arrives." },
+      { hop: "api", kind: "fix", text: "<code>SET idem:K NX</code> fails, key is IN_FLIGHT → <b>409 in progress</b>. Never reaches Lua." },
+      { hop: "redis", kind: "info", text: "Even if it did, Riya is in <code>buyers</code>, so Lua would refuse. The first request carries on ↓" },
+    ]},
+    { id: "soldout", hop: "redis", title: "Sold out", at: 5, steps: [
+      { hop: "redis", kind: "bad", text: "Lua sees <code>stock = 0</code>. Returns SOLD_OUT. Nothing changed.", set: { [R + " › stock:evt42"]: "0" } },
+      { hop: "api", kind: "info", text: "<code>idem:K → COMPLETE(SOLD_OUT)</code>, so retries get the same answer fast.", set: { [R + " › idem:o_9a1"]: "COMPLETE (sold out)" } },
+      { hop: "app", kind: "fix", text: "\"Sold out. We'll notify you if one comes back.\" Expired holds can return stock later.", set: { [PH + " › screen"]: "✗ Sold out" } },
+    ]},
+    { id: "redisdown", hop: "redis", title: "Redis dies mid-sale", at: 5, resume: 6, steps: [
+      { hop: "redis", kind: "bad", text: "Primary crashes. Scripts already run were atomic, but the <b>last ~1s of decrements</b> may be lost.", set: { "down:redis": true, [R + " › idem:o_9a1"]: "lost" } },
+      { hop: "app", kind: "retry", text: "503 → the app retries with the <b>same K</b> after 0.5s, 1s, 2s." },
+      { hop: "expiry", kind: "fix", text: "Replica promotes. Recon sets <code>stock = 50,000 − COUNT(live orders)</code> from Postgres. Sale paused a few seconds.", set: { "down:redis": false } },
+      { hop: "redis", kind: "fix", text: "Retry: idem set again, Lua runs → reserved.", set: { [R + " › idem:o_9a1"]: "IN_FLIGHT", [R + " › stock:evt42"]: "49,999", [R + " › buyers + hold"]: "riya · hold 10 min" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka broker dies", at: 6, resume: 7, steps: [
+      { hop: "kafka", kind: "bad", text: "The partition leader dies before acking. Redis already said yes.", set: { "down:kafka": true } },
+      { hop: "kafka", kind: "retry", text: "Producer retries (idempotent producer, <code>acks=all</code>). A replica becomes leader in seconds.", set: { "down:kafka": false } },
+      { hop: "kafka", kind: "fix", text: "Event lands once. If it never had, recon would see Redis lower than Postgres and <b>return the item</b>.", set: { [K + " › order.created"]: "o_9a1 queued" } },
+    ]},
+    { id: "drop", hop: "app", title: "Reply lost on the phone", at: 7, resume: 7, steps: [
+      { hop: "app", kind: "bad", text: "Riya's train enters a tunnel. The \"Reserved\" reply never arrives. Did it work?" },
+      { hop: "app", kind: "retry", text: "App retries Buy with the <b>same K</b>." },
+      { hop: "api", kind: "fix", text: "<code>idem:K</code> is COMPLETE → the cached reply is returned. No second Lua run.", set: { [R + " › idem:o_9a1"]: "COMPLETE ✓" } },
+    ]},
+    { id: "lag", hop: "consumer", title: "Consumer falls behind", at: 8, resume: 9, steps: [
+      { hop: "consumer", kind: "bad", text: "Postgres slows down. Lag grows to 2M events.", set: { [K + " › order.created"]: "lag 2M" } },
+      { hop: "kafka", kind: "info", text: "Fine: that's Kafka's job. Riya already has her reservation. Lag is the <b>backpressure signal</b>." },
+      { hop: "wr", kind: "fix", text: "Shrink the next waves and add consumers up to the partition count. Lag drains (the PhonePe token-bucket story).", set: { [K + " › order.created"]: "consumed ✓" } },
+    ]},
+    { id: "dbdown", hop: "db", title: "Postgres fails over", at: 9, resume: 10, steps: [
+      { hop: "db", kind: "bad", text: "Primary dies during the INSERT. It rolls back.", set: { "down:db": true } },
+      { hop: "consumer", kind: "retry", text: "The consumer <b>doesn't commit its offset</b>, so it reads o_9a1 again with backoff." },
+      { hop: "db", kind: "fix", text: "New primary in ~20s. <code>INSERT … ON CONFLICT DO NOTHING</code> → one row.", set: { "down:db": false, [P + " › orders[o_9a1]"]: "PENDING" } },
+    ]},
+    { id: "abandon", hop: "expiry", title: "Riya never pays", at: 10, steps: [
+      { hop: "app", kind: "bad", text: "Riya closes the app. 10 minutes pass. The key-expiry notice is <b>lost</b>." },
+      { hop: "expiry", kind: "retry", text: "The delayed job fires late. Backup: the sweeper scans <code>status=PENDING AND expires_at &lt; now</code>." },
+      { hop: "db", kind: "fix", text: "<code>UPDATE … SET CANCELLED WHERE status='PENDING'</code> → 1 row.", set: { [P + " › orders[o_9a1]"]: "CANCELLED" } },
+      { hop: "redis", kind: "fix", text: "Release: <code>INCR stock</code>, <code>SREM buyers</code>. The phone <b>reappears</b> for someone else.", set: { [R + " › stock:evt42"]: "50,000", [R + " › buyers + hold"]: "empty" } },
+      { hop: "app", kind: "info", text: "Riya's screen shows the hold expired.", set: { [PH + " › screen"]: "⌛ Hold expired" } },
+    ]},
+    { id: "payrace", hop: "pay", title: "Pay vs expiry race", at: 11, steps: [
+      { hop: "pay", kind: "bad", text: "Bank confirms at <b>10:10:01</b>. The sweeper fires at <b>10:10:02</b>... on a clock 2s fast. Who wins?" },
+      { hop: "db", kind: "info", text: "Clocks don't decide. Both run <code>… WHERE status='PENDING'</code>. Postgres runs one first. Here, expiry wins.", set: { [P + " › orders[o_9a1]"]: "CANCELLED" } },
+      { hop: "redis", kind: "info", text: "Release returns the item.", set: { [R + " › stock:evt42"]: "50,000", [R + " › buyers + hold"]: "empty" } },
+      { hop: "pay", kind: "fix", text: "Confirm gets <b>0 rows</b> → refund ₹9,999 via the payment saga. Riya gets her money back.", set: { [PH + " › screen"]: "↩️ Refunded ₹9,999" } },
+    ]},
+    { id: "drift", hop: "expiry", title: "Recon finds phantom sold-out", at: 14, steps: [
+      { hop: "expiry", kind: "bad", text: "Redis says 0 left, but Postgres has 49,999 live orders. One reserve never reached the DB.", set: { [R + " › stock:evt42"]: "0" } },
+      { hop: "expiry", kind: "fix", text: "Recon sets <code>stock = 50,000 − 49,999 = 1</code>. The item reappears: the \"it came back!\" flash on real sales.", set: { [R + " › stock:evt42"]: "1" } },
+      { hop: "expiry", kind: "info", text: "Oversell is <b>prevented</b> by atomicity. Phantom sold-out is <b>repaired</b> by recon." },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "<b>One phone left.</b> Riya and Karan press Buy at the same instant. Different users, different keys, so idempotency can't help. <b>Only one should get it.</b>",
+  lanes: { a: "📱 Riya: Buy", b: "📱 Karan: Buy" },
+  row: "stock:evt42", initial: { stock: "1", sold: "0", lock: null },
+  strategies: [
+    { name: "GET → check → SET", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET stock</code> → 1" },
+      { lane: "b", text: "<code>GET stock</code> → 1" },
+      { lane: "a", text: "1 > 0 ✓ → <code>SET stock 0</code>", set: { stock: "0", sold: "1" } },
+      { lane: "b", kind: "bad", text: "1 > 0 ✓ <b>(stale!)</b> → <code>SET stock 0</code>", set: { sold: "2 😱" } },
+    ], verdict: "💥 <b>Two phones sold, one in the warehouse.</b> Check and write are separate trips, and Karan slipped into the gap." },
+    { name: "Postgres conditional UPDATE", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE sales SET left=left-1 WHERE left &gt; 0</code> → 1 row", set: { stock: "0", sold: "1", lock: "Riya" } },
+      { lane: "b", kind: "retry", text: "Same statement → ⏳ waits on the row lock" },
+      { lane: "a", kind: "ok", text: "COMMIT", set: { lock: null } },
+      { lane: "b", kind: "ok", text: "Re-checks <code>left &gt; 0</code> → 0 rows → sold out" },
+    ], verdict: "✅ Correct. But every buyer queues on <b>one row</b>: ~5K/s, then timeouts. Fine for a small sale, not for 1M people." },
+    { name: "Redis DECR, undo if negative", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>DECR stock</code> → 0 ✓ won", set: { stock: "0", sold: "1" } },
+      { lane: "b", kind: "bad", text: "<code>DECR stock</code> → −1 ✗", set: { stock: "-1" } },
+      { lane: "b", kind: "fix", text: "Negative → <code>INCR stock</code> back, sold out", set: { stock: "0" } },
+    ], verdict: "✅ No oversell, fast. But the counter briefly shows −1, and the buyer check and hold are separate calls that can half-fail." },
+    { name: "One Lua script", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Lua: stock>0 ✓, not a buyer ✓ → DECR, SADD, hold", set: { stock: "0", sold: "1", lock: "Riya's script" } },
+      { lane: "b", kind: "retry", text: "Karan's script waits; Redis runs one at a time" },
+      { lane: "b", kind: "ok", text: "Lua: stock = 0 → SOLD_OUT. Nothing touched.", set: { lock: null } },
+    ], verdict: "🏆 <b>Check, decrement, dedup and hold in one atomic step</b> at 100K+ ops/s. Nothing can run in between. <b>This is the answer to give.</b>" },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Riya's hold ends at 10:10:00. Her payment confirms at 10:09:59, and the sweeper fires at the same moment. Server clocks differ by a second or two.",
+  lanes: { a: "💳 Payment confirm", b: "⏰ Expiry sweeper" },
+  row: "orders · o_9a1", initial: { status: "PENDING", stock: "0", "Riya charged": "yes", lock: null },
+  strategies: [
+    { name: "Compare timestamps", tag: "bad", steps: [
+      { lane: "a", text: "Payment server clock: 10:09:59 → still valid" },
+      { lane: "b", text: "Sweeper clock: 10:10:01 → expired" },
+      { lane: "a", text: "<code>SET status = CONFIRMED</code>", set: { status: "CONFIRMED" } },
+      { lane: "b", kind: "bad", text: "<code>SET status = CANCELLED</code>, <code>INCR stock</code>", set: { status: "CANCELLED", stock: "1" } },
+    ], verdict: "💥 Riya paid, her order says cancelled, and her phone is on sale again. <b>Clocks lie</b>; never arbitrate by them." },
+    { name: "SELECT … FOR UPDATE", tag: "good", steps: [
+      { lane: "b", text: "Lock row → PENDING", set: { lock: "sweeper" } },
+      { lane: "a", kind: "retry", text: "Lock row → ⏳ waits" },
+      { lane: "b", text: "Cancel + release", set: { status: "CANCELLED", stock: "1", lock: null } },
+      { lane: "a", kind: "ok", text: "Reads CANCELLED → refund", set: { "Riya charged": "refunded" } },
+    ], verdict: "✅ Correct. Costs a round trip with the lock held. OK here, as each order row is not hot." },
+    { name: "CAS: WHERE status='PENDING'", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET CONFIRMED WHERE status='PENDING'</code> → <b>1 row</b>", set: { status: "CONFIRMED" } },
+      { lane: "b", kind: "ok", text: "<code>UPDATE … SET CANCELLED WHERE status='PENDING'</code> → <b>0 rows</b> → do nothing" },
+    ], verdict: "🏆 One statement, one winner. The loser sees 0 rows and behaves: no-op, or refund if payment lost. <b>The row's state decides, not the clock.</b>" },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🌊 The stampede at T=0", bad: "Let everyone hit the Buy API. Connections run out and the stock row locks up.", good: "Rate limit at the gateway. Survives, but it's a random lottery of 429s.", great: "<b>Waiting room</b>: INCR a token, admit waves every 2s, hand out a signed cookie. Size waves from Kafka lag." },
+  { name: "⚡ Atomic stock", bad: "Read stock, check, write. Two buyers slip into the gap: <b>oversell</b>.", good: "Conditional UPDATE in Postgres. Correct, but ~5K/s on one hot row.", great: "<b>One Lua script in Redis</b>: check + DECR + SADD + hold. Recon rebuilds from Postgres if Redis loses a second." },
+  { name: "⏰ Hold expiry", bad: "Rely on Redis key-expiry notices. They're fire-and-forget; some get lost and stock leaks.", good: "Add a delayed job per hold. Better, but jobs can be lost too.", great: "Notice + delayed job + <b>sweeper reading expires_at</b>. All call one idempotent release. The sweeper is the guarantee." },
+  { name: "🔁 Same user twice", bad: "Trust the UI to disable the button.", good: "Idempotency key: <code>SET idem:K NX</code>. Stops retries, not a second tab.", great: "Idem key (PhonePe SETNX + TTL + body hash) <b>plus</b> <code>buyers</code> set in Lua <b>plus</b> <code>UNIQUE(sale, user)</code> in Postgres." },
+  { name: "📡 Queue polling", bad: "Every phone polls origin every 5s. 1M phones = waves of 200K/s.", good: "WebSockets for everyone. Works, but it's a fleet for 1M sockets.", great: "Queue status is <b>identical for all</b> → CDN caches it. Phones poll with <b>random 3–7s jitter</b>." },
+]);
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "c91b61b0-4660-4cb2-bfd4-d9f0a905cc3d",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-notification-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/notification.html",
+  "specification": {
+    "sha256": "500c2c20ac9f00ba5b9cd696833e155e37279052c07683587f919a98c888050c",
+    "bytes": 6016
+  },
+  "artifact": {
+    "sha256": "69942c3d1e7a38f06c1b2f24afbe7fe8693a58dafc84166c0dfe9011cddea43f",
+    "bytes": 831125
+  }
+}

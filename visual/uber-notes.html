@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design Uber — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  /* ── architecture diagram ── */
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-lane:last-child { margin-bottom: 0; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 190px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.workers { border-color: var(--cyan); }
+  .node.workers .tag { background: rgba(57,210,224,.15); color: var(--cyan); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  /* ── simulator ── */
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.primary:hover { background: #388bfd; color: #fff; }
+  .btn.decline { border-color: var(--red); color: var(--red); }
+  .btn.decline:hover { background: rgba(248,81,73,.12); }
+  .btn.accept { border-color: var(--green); color: var(--green); }
+  .btn.accept:hover { background: rgba(63,185,80,.12); }
+  .btn.batch { border-color: var(--purple); color: var(--purple); }
+  .btn.batch:hover { background: rgba(188,140,255,.12); }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .sim-stage { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-height: 300px; padding: 16px; position: relative; overflow: hidden; transition: border-color .3s; }
+  .sim-readout { margin-top: 12px; font-family: monospace; font-size: .78rem; color: var(--muted); min-height: 20px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+
+  .canvas-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 800px) { .canvas-wrap { grid-template-columns: 1fr; } }
+  .canvas-box { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+  .canvas-box h4 { font-size: .72rem; font-family: monospace; color: var(--cyan); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .1em; }
+  .city { width: 100%; height: 340px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; position: relative; overflow: hidden; }
+  .driver { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: #2f81f7; border: 1.5px solid #58a6ff; transition: all .8s; }
+  .driver.near { background: #238636; border-color: var(--green); box-shadow: 0 0 8px rgba(63,185,80,.7); }
+  .driver.offered { background: #d29922; border-color: var(--amber); box-shadow: 0 0 10px rgba(210,153,34,.8); }
+  .rider { position: absolute; width: 16px; height: 16px; border-radius: 50%; background: rgba(247,120,186,.3); border: 1.5px solid var(--pink); }
+  .radius-ring { position: absolute; border: 2px dashed rgba(63,185,80,.5); border-radius: 50%; background: rgba(63,185,80,.06); animation: ringin .6s; }
+  @keyframes ringin { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .expire-bar { position: absolute; left: 8px; bottom: 8px; font-family: monospace; font-size: .7rem; padding: 3px 10px; border-radius: 6px; background: rgba(210,153,34,.12); border: 1px solid var(--amber); color: var(--amber); }
+  .dispatch-hud { position: absolute; top: 8px; left: 8px; font-family: monospace; font-size: .62rem; color: var(--muted); }
+  .batch-canvas { width: 100%; height: 340px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; position: relative; overflow: hidden; }
+  .b-rider { position: absolute; width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--pink); background: rgba(247,120,186,.25); }
+  .b-driver { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--blue); background: rgba(88,166,255,.25); }
+  .b-line { position: absolute; height: 2px; transform-origin: 0 50%; }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#est">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#dispatch">4 · Dispatch Simulator</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design Uber</h1>
+  <p class="lead">A marketplace of two moving populations where supply physically moves toward demand, and every decision is latency-sensitive — <strong>the matching problem</strong>, on top of a river of location writes.</p>
+  <div class="hero-badges">
+    <span class="badge">45-min round</span>
+    <span class="badge">Core skill tested: <b>geo-index + matching + two data planes</b></span>
+    <span class="badge">Difficulty: <b>mid-level staple</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — ask, then scope</h2>
+  <p>One-line restatement: <em>"Request a ride, get matched to a nearby driver fast, track the trip, pay."</em> Then ask 3–5 questions and propose defaults.</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>Request ride → match nearby driver → track trip → price + pay</li>
+        <li>Driver-side accept/decline, availability toggle</li>
+        <li>ETA estimate</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Pooling, tiers (bike/auto/premium) → v2, name the shape</li>
+        <li>Routing/maps engine → a service we call, not one we build</li>
+        <li>Driver onboarding/fraud → separate systems</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Consistency budget — state this early</span>
+    <ul style="margin:0">
+      <li><strong>Match in &lt;1–3s</strong> — riders abandon if slower</li>
+      <li><strong>Eventual consistency everywhere except the money path</strong> — a 2s-stale car icon is fine; a double-charged card is not</li>
+      <li><strong>Location writes must never crash the system</strong> — they're the highest-volume write, and losing one is harmless (next ping is 4s away)</li>
+      <li><strong>Driver fairness</strong> — no driver starved by bad matching</li>
+    </ul>
+    Durability per consequence: losable pings vs. must-be-right money.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="est" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — the location river is the point</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">100M</div><div class="d">riders</div></div>
+    <div class="stat c2"><div class="n">3–5M</div><div class="d">drivers online at peak</div></div>
+    <div class="stat c3"><div class="n">10M/day</div><div class="d">trips ≈ 115/s avg · ~3× peak</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c4"><div class="n">1.25M/s</div><div class="d">location writes — 5M drivers × 1 ping / 4s</div></div>
+    <div class="stat c2"><div class="n">~100:1</div><div class="d">location writes : trips</div></div>
+    <div class="stat c1"><div class="n">&lt;3s</div><div class="d">match budget before riders abandon</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    Every online driver (and in-trip rider phone) sends GPS every 3–5s → 5M × 0.25Hz ≈ <strong>1.25M location writes/sec</strong>. Not trips (115/s) — this river shapes the entire architecture. And it's ephemeral hot state ("where are drivers RIGHT NOW"), losable (next ping is 4s away), eventually consistent — a totally different data class from the trip lifecycle.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — the skeleton</h2>
+  <p>Key design fact: <strong>location updates and ride requests are different planes.</strong> 1.25M tiny losable writes/s of "where am I" vs 115/s of "who matches whom" (must be right, must be fast). Draw the two planes separately — that's the interview.</p>
+
+  <div class="arch">
+    <!-- LOCATION RIVER LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">location river · 1.25M/s</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">🚗</span><div class="t">Driver apps</div><div class="s">GPS ping every 3–5s: (driver_id, lat, lng, status)</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">📥</span><div class="t">Location Ingest</div><div class="s">LB → stateless consumers; built for the write river</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">🌊</span><div class="t">Kafka location topic</div><div class="s">partitioned by region — absorbs bursts, replays after consumer crash</div><span class="tag">MESSAGE QUEUE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">📍</span><div class="t">Location Service</div><div class="s">writes the geo-index snapshot; appends trip history async</div><span class="tag">SERVICE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- GEO INDEX LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">geo-index · cache of the present</span>
+      <div class="arch-row">
+        <div class="node cache"><span class="icon">🗺️</span><div class="t">Geo-Index (Redis GEO / H3)</div><div class="s">"who is WHERE, now" — rebuilt every ping cycle (~5s); lost = refills itself. No DB answers 'who's near me'</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Trip History (warehouse)</div><div class="s">cold append, batched, async — analytics, disputes, fraud</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node workers"><span class="icon">🕵️</span><div class="t">Analytics / fraud / surge</div><div class="s">consume the event stream: GPS spoofing, collusion, demand/supply per zone</div><span class="tag">WORKERS</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- MATCH LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">ride request · 115/s</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">🧍</span><div class="t">Rider app</div><div class="s">"request ride" + pickup, dest, tier</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🎯</span><div class="t">Matching Service</div><div class="s">GEORADIUS ~400m → candidates; batch window ~2s → assignment optimization; single dispatcher per region (no double-assignment)</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node client"><span class="icon">🚖</span><div class="t">Driver offer</div><div class="s">websocket push to ONE driver, 10s expiry; decline/timeout → auto re-dispatch</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">📋</span><div class="t">Trip Store (Postgres)</div><div class="s">the one strongly consistent record: state machine REQUESTED→ASSIGNED→ARRIVING→IN_TRIP→COMPLETED</div><span class="tag">DATABASE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼</div>
+    <!-- MONEY LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">completion · money</span>
+      <div class="arch-row">
+        <div class="node service"><span class="icon">💰</span><div class="t">Pricing / Fare</div><div class="s">surge = per-zone demand/supply from the streams — a market-clearing mechanism, not gouging</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">💳</span><div class="t">Charge</div><div class="s">idempotent, saga + reconcile — the money path is the ONE strongly consistent path</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node client"><span class="icon">📲</span><div class="t">Both apps</div><div class="s">websockets post-match: trip events + car position (the driver's location stream filtered to this trip)</div><span class="tag">CLIENT</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>queue (async)</span>
+      <span><span class="swatch" style="background:var(--green)"></span>cache (fast, losable)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database (durable truth)</span>
+      <span><span class="swatch" style="background:var(--cyan)"></span>workers</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why Kafka before Redis for locations?</strong> 1.25M writes/s of bursts would kill Redis as the only ingestion point. Kafka absorbs the river, replays after a consumer crash, isolates ingest from the index. Redis holds only the current snapshot. <em>Stream-then-snapshot layering.</em></li>
+      <li><strong>Why Redis GEO / H3, not PostGIS?</strong> "Find drivers near me" is sub-ms in-memory geo lookups on hot ephemeral state. PostGIS = a query per request against a disk-backed DB — wrong tool at 115 matches/s × candidates. <em>Uber literally open-sourced H3 (hexagonal grid cells) for this — say it, instant credibility.</em></li>
+      <li><strong>Why Postgres for trips?</strong> Low volume (115/s), transactional, relational — the money-grade record. Not everything is a KV store; durability per consequence.</li>
+      <li><strong>Why websockets only post-match?</strong> Millions of idle pre-trip connections cost; events only flow once there's a trip. Pre-trip, drivers poll region topics for demand hints.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="dispatch" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Geo-index + dispatch simulator — where the round is won</h2>
+  <p>Left: a rider requests in a city of moving drivers. Right: batch matching — 2 riders × 3 drivers, optimized assignment vs naive nearest-first.</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <button class="btn primary" id="btn-request">🧍 Rider requests a ride</button>
+      <button class="btn decline" id="btn-decline">✗ Driver declines / lets offer expire</button>
+      <button class="btn accept" id="btn-accept">✓ Driver accepts</button>
+      <button class="btn batch" id="btn-batch">🎯 Run batch matching</button>
+      <button class="btn reset" id="btn-reset">reset</button>
+    </div>
+    <div class="canvas-wrap">
+      <div class="canvas-box">
+        <h4>City · dispatch flow</h4>
+        <div class="city" id="city">
+          <div class="dispatch-hud" id="dispatch-hud">drivers pinging… (their dots drift = the location river)</div>
+        </div>
+      </div>
+      <div class="canvas-box">
+        <h4>Batch matching · 2 riders × 3 drivers</h4>
+        <div class="batch-canvas" id="batch"></div>
+      </div>
+    </div>
+    <div class="sim-readout" id="sim-readout">Hit "Rider requests" — the radius circle draws, nearby drivers light up, one gets the offer (10s expiry). Or run batch matching on the right.</div>
+  </div>
+
+  <div class="panel say">
+    <span class="label">Framing sentence — memorize this</span>
+    "Two planes: a location river (1.25M writes/s, ephemeral, eventually consistent, losable) and a trip flow (must be fast and right) — durability per consequence. The geo-index is a cache of the present, rebuilt every ping cycle; no DB answers 'who's near me'. And batch matching beats nearest-first by 15–20% ETAs — matching is an optimization problem, not a search problem."
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>Redis GEO / H3 geo-index</td><td>PostGIS query per request</td><td>Sub-ms lookups on hot ephemeral state; index rebuilt by the stream.</td></tr>
+    <tr><td>Batch matching (~2s window)</td><td>Nearest-first dispatch</td><td>15–20% better ETAs; costs ~2s of the 3s latency budget — worth it.</td></tr>
+    <tr><td>Kafka for location stream</td><td>Direct writes to Redis</td><td>Bursts absorbed at 1.25M/s; replay after consumer crash; isolation.</td></tr>
+    <tr><td>Eventual consistency for positions</td><td>Strong consistency</td><td>A 2s-stale car icon is harmless; strong would cost latency.</td></tr>
+    <tr><td>Single dispatcher per region</td><td>Any worker matches any request</td><td>One writer per market cell = no double-assignment (same idea as one lock per account).</td></tr>
+    <tr><td>WebSocket post-match only</td><td>WebSocket for all</td><td>Millions of idle connections cost; events flow only when there's a trip.</td></tr>
+  </table>
+
+  <div class="panel">
+    <span class="label" style="color:var(--blue)">The subtle one: why not rider's choice of driver</span>
+    <p style="margin:0">Two buyers picking the same item = the flash-sale race you already know to avoid. Uber assigns; you don't get to pick. Auction variants (drivers bid) exist for premium tiers — mention as an alternative.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① The geo-index — how "near me" works</h3>
+    <p style="font-size:.9rem;margin:0">Index drivers by location, don't scan them. Redis GEO: <code class="mono" style="color:var(--cyan)">GEOADD drivers lat lng driver_id</code> per ping, <code class="mono" style="color:var(--cyan)">GEORADIUS 400m</code> per request — O(log n), sub-ms (you know Redis deeply — say it). Deeper cut: geohash cells have annoying boundary math; H3 hexagons have uniform neighbor distances — Uber open-sourced it. The index is a cache of the present: lost → refills in one ping cycle.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Matching — the naive version and its two bugs</h3>
+    <p style="font-size:.9rem;margin:0">Naive: request → nearest driver → offer. Bug (a): two riders offered the same driver. Bug (b): nearest declines → 10s wasted → re-match. Fixes: single dispatcher per region (no double-assignment); batch matching — collect ~2s of requests + candidates, solve the assignment problem minimizing total pickup time (Hungarian / greedy); timeouts + auto re-dispatch.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ The trip state machine</h3>
+    <p style="font-size:.9rem;margin:0">REQUESTED → DRIVER_ASSIGNED → ARRIVING → IN_TRIP → COMPLETED (or CANCELLED at defined points). Every transition is an event → Kafka → trip store + both apps + earnings. Events drive the apps, not polling. Money is computed only on COMPLETED — fare via the pricing engine, charged with idempotency keys per charge.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ ETAs — display with humility</h3>
+    <p style="font-size:.9rem;margin:0">Pickup ETA = distance ÷ expected speed from geo-index + road data; trip ETA = routing service + historical segment times; ML improves it. Show "~4 min" — a wrong exact number angers more than a right fuzzy one.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Pricing (surge) — market clearing, not gouging</h3>
+    <p style="font-size:.9rem;margin:0">Per-zone demand/supply ratios from the location + request streams → pricing service → multiplier shown before request. Raises price → fewer requests + more drivers log in; it self-corrects supply. Worth saying: drivers flocking to surge zones is emergent behavior, not dispatch.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑥ Location ingest at 1.25M/s — fan-in</h3>
+    <p style="font-size:.9rem;margin:0">Stateless consumers → Kafka (partitioned by region/driver) → Location Service writes the geo-index (hot, in-memory) + appends history (async, batched, warehouse). Same stream-then-snapshot layering as concurrency counting at Hotstar.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — close every deep dive with one</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">Geo-index lost</span>
+      Not an incident — it's a cache of the present. Drivers keep pinging; the index refills within one ping cycle (~5s). No DB is involved in "who's near me", so nothing durable is lost.
+    </div>
+    <div class="panel warn">
+      <span class="label">Driver and rider see different car positions</span>
+      Both read the same location stream at different moments — eventual consistency, harmless. A 2s-stale car icon costs nothing; making it strongly consistent would cost the latency budget.
+    </div>
+    <div class="panel warn">
+      <span class="label">GPS spoofing</span>
+      Plausibility checks on the event stream: speed jumps, impossible routes, teleporting drivers. Fraud models consume the same Kafka events — the stream pays for itself twice.
+    </div>
+    <div class="panel warn">
+      <span class="label">Rider requests, no drivers nearby</span>
+      Spill radius grows; if still empty, pool the rider into a waitlist. The demand signal feeds the zone's surge multiplier → more drivers log in → supply self-corrects.
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>Why Kafka for locations — isn't Redis enough?</summary>
+    <div class="body">Three reasons: write bursts (1.25M/s steady, worse at city-scale spikes) would crush Redis as the sole ingest; replay after a consumer crash; isolation — ingest problems don't become matching problems. Redis holds the snapshot, Kafka holds the river.</div>
+  </details>
+  <details>
+    <summary>5M drivers in one city?</summary>
+    <div class="body">Region partitioning all the way down: per-zone Kafka partitions, per-zone dispatchers, per-zone geo-indexes. Each market cell is independently small — same sharding idea as one lock per account in payments.</div>
+  </details>
+  <details>
+    <summary>Two riders, one available driver — who wins?</summary>
+    <div class="body">Batch matching: collect both requests in the ~2s window, run the assignment, one rider gets the driver, the other goes back in the pool. Without batching it's a race — last write wins, and the loser's offer explodes. Batching turns a race into an optimization.</div>
+  </details>
+  <details>
+    <summary>Where does the money path differ?</summary>
+    <div class="body">Everything location is eventually consistent and losable. The fare charge on COMPLETED is the ONE strongly consistent path: idempotency key per charge, saga, retry, reconciliation — the payments-upi.md machinery verbatim.</div>
+  </details>
+  <details>
+    <summary>Offer expires — what happens to the driver?</summary>
+    <div class="body">Status flips back to available, the geo-index still has them, the next request's batch includes them. The 10s expiry + auto re-dispatch means the system never waits on a human — it waits 10s, then moves on.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "Two planes: a location river at 1.25M writes/s — Kafka → geo-index, ephemeral, eventually consistent, rebuilt every ping cycle — and a trip flow at 115/s that must be fast and right, in Postgres, driven by a state machine on events. Matching is batch assignment over the geo-index, 15–20% better ETAs than nearest-first, single dispatcher per region for correctness. Surge is market clearing from the demand/supply streams. Durability per consequence: losable pings, money-grade trips."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — uber demo
+</footer>
+
+<script>
+(function () {
+  const city = document.getElementById("city");
+  const batch = document.getElementById("batch");
+  const readout = document.getElementById("sim-readout");
+  const hud = document.getElementById("dispatch-hud");
+  const timers = [];
+  function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+  function clearAll() { timers.forEach(clearTimeout); timers.length = 0; }
+
+  // ── city: moving drivers + one rider ──
+  const RIDER = { x: 50, y: 55 };
+  const drivers = [];
+  function px(v) { return v + "%"; }
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+  function initCity() {
+    city.querySelectorAll(".driver,.rider,.radius-ring,.expire-bar").forEach(e => e.remove());
+    drivers.length = 0;
+    const spots = [
+      {x:42,y:44},{x:58,y:38},{x:64,y:60},{x:36,y:64},{x:50,y:70},{x:30,y:38},{x:72,y:48},{x:22,y:58},{x:66,y:76},{x:46,y:30},{x:80,y:64},{x:18,y:76}
+    ];
+    spots.forEach((s, i) => {
+      const d = { el: document.createElement("div"), x: s.x, y: s.y, vx: (Math.random()-.5)*.5, vy: (Math.random()-.5)*.5, id: i + 1 };
+      d.el.className = "driver";
+      d.el.style.left = px(s.x); d.el.style.top = px(s.y);
+      city.appendChild(d.el);
+      drivers.push(d);
+    });
+    const r = document.createElement("div");
+    r.className = "rider";
+    r.style.left = px(RIDER.x); r.style.top = px(RIDER.y);
+    city.appendChild(r);
+  }
+
+  let driftIv = null;
+  function startDrift() {
+    if (driftIv) clearInterval(driftIv);
+    driftIv = setInterval(() => {
+      drivers.forEach(d => {
+        d.x += d.vx; d.y += d.vy;
+        if (d.x < 8 || d.x > 90) d.vx *= -1;
+        if (d.y < 10 || d.y > 88) d.vy *= -1;
+        d.el.style.left = px(d.x); d.el.style.top = px(d.y);
+      });
+    }, 800);
+  }
+
+  function request() {
+    clearRings();
+    // radius circle
+    const ring = document.createElement("div");
+    ring.className = "radius-ring";
+    const R = 22; // % diameter
+    ring.style.width = R * 2 + "%";
+    ring.style.height = R * 2 * (city.clientHeight / city.clientWidth) * (city.clientWidth / city.clientHeight) + "%";
+    // keep circular: use aspect-safe sizing via max dimension
+    ring.style.height = R * 2 + "px"; ring.style.width = R * 2 + "px";
+    ring.style.width = R * 2 + "px";
+    ring.style.left = "calc(" + RIDER.x + "% - " + R + "px)";
+    ring.style.top = "calc(" + RIDER.y + "% - " + R + "px)";
+    city.appendChild(ring);
+    // nearby drivers light up
+    const nearby = drivers.filter(d => Math.hypot((d.x-RIDER.x), (d.y-RIDER.y)) < 24 && Math.abs(d.x - RIDER.x) < 22 && Math.abs(d.y - RIDER.y) < 22);
+    drivers.forEach(d => d.el.classList.remove("near", "offered"));
+    nearby.forEach(d => d.el.classList.add("near"));
+    hud.innerHTML = "GEORADIUS 400m → <b style='color:var(--green)'>" + nearby.length + " candidate drivers</b>";
+    if (nearby.length === 0) {
+      readout.innerHTML = "△ <span class='bad'>No drivers in the 400m radius — spill radius grows, rider pools into a waitlist, the demand signal feeds surge (more drivers log in).</span>";
+      return;
+    }
+    // offer to nearest candidate
+    nearby.sort((a, b) => dist(a, RIDER) - dist(b, RIDER));
+    offerTo(nearby, 0);
+  }
+
+  let offerState = null;
+  function offerTo(candidates, idx) {
+    if (idx >= candidates.length) {
+      readout.innerHTML = "✗ <span class='bad'>All candidates declined/expired — rider re-pooled, spill radius grows, surge signal strengthens. Auto re-dispatch handles it; no human waits on a human.</span>";
+      hud.innerHTML = "re-dispatch: exhausted";
+      return;
+    }
+    const d = candidates[idx];
+    d.el.classList.add("offered");
+    // countdown bar
+    const bar = document.createElement("div");
+    bar.className = "expire-bar";
+    city.appendChild(bar);
+    let t = 10;
+    bar.textContent = "⏳ offer to driver #" + d.id + " · expires in " + t + "s";
+    hud.innerHTML = "offer → driver #" + d.id + " (10s expiry) — candidates left: " + (candidates.length - idx - 1);
+    readout.innerHTML = "Offer pushed over websocket to driver #" + d.id + " — 10s expiry. Accept or decline below (or let it expire).";
+    offerState = { d, candidates, idx, bar, t };
+    const iv = setInterval(() => {
+      t--;
+      if (offerState && offerState.d === d) {
+        bar.textContent = "⏳ offer to driver #" + d.id + " · expires in " + t + "s";
+      }
+      if (t <= 0) {
+        clearInterval(iv);
+        if (offerState && offerState.d === d) decline(true);
+      }
+    }, 1000);
+    timers.push(iv);
+    offerState.iv = iv;
+  }
+
+  function accept() {
+    if (!offerState) { readout.innerHTML = "No pending offer — hit \"Rider requests\" first."; return; }
+    const { d, iv } = offerState;
+    clearInterval(iv);
+    d.el.classList.remove("offered");
+    clearRings();
+    readout.innerHTML = "✓ <span class='good'>Accepted — trip CREATED in Postgres: DRIVER_ASSIGNED → ARRIVING. Rider's map now shows this car: the driver's location stream filtered to this trip, pushed over websocket. A few bytes/sec.</span>";
+    hud.innerHTML = "trip: DRIVER_ASSIGNED — state machine owns it now";
+    // driver moves toward rider
+    const step = () => {
+      const dx = RIDER.x - d.x, dy = RIDER.y - d.y;
+      if (Math.hypot(dx, dy) < 3) {
+        readout.innerHTML += " <span class='good'>— car arrived → IN_TRIP → tracking → COMPLETED → fare (idempotent charge, the one strongly consistent path).</span>";
+        return;
+      }
+      d.x += dx * 0.12; d.y += dy * 0.12;
+      d.el.style.left = px(d.x); d.el.style.top = px(d.y);
+      later(step, 800);
+    };
+    later(step, 600);
+    offerState = null;
+  }
+
+  function decline(expired) {
+    if (!offerState) { readout.innerHTML = "No pending offer — hit \"Rider requests\" first."; return; }
+    const { d, candidates, idx, iv } = offerState;
+    clearInterval(iv);
+    d.el.classList.remove("offered", "near");
+    d.el.classList.add("offered"); // keep visible as declined → flip back
+    d.el.classList.remove("offered");
+    readout.innerHTML = (expired ? "⏱ <b>Expired (10s).</b>" : "✗ Declined.") + " Driver #" + d.id + " flips back to available in the geo-index — auto re-dispatch to the next candidate…";
+    offerState = null;
+    later(() => offerTo(candidates, idx + 1), 800);
+  }
+
+  function clearRings() {
+    city.querySelectorAll(".radius-ring,.expire-bar").forEach(e => e.remove());
+  }
+
+  function reset() {
+    clearAll();
+    if (driftIv) { clearInterval(driftIv); driftIv = null; }
+    if (offerState) { clearInterval(offerState.iv); offerState = null; }
+    initCity(); startDrift(); clearRings();
+    hud.innerHTML = "drivers pinging… (their dots drift = the location river)";
+    readout.innerHTML = "Hit \"Rider requests\" — the radius circle draws, nearby drivers light up, one gets the offer (10s expiry). Or run batch matching on the right.";
+    batch.innerHTML = "";
+    city.style.borderColor = "var(--border)";
+  }
+
+  // ── batch matching: 2 riders × 3 drivers ──
+  function drawLine(x1, y1, x2, y2, color, dashed) {
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    const ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+    const el = document.createElement("div");
+    el.className = "b-line";
+    el.style.left = x1 + "px"; el.style.top = y1 + "px";
+    el.style.width = len + "px";
+    el.style.transform = "rotate(" + ang + "deg)";
+    el.style.background = color;
+    if (dashed) el.style.background = "repeating-linear-gradient(90deg," + color + " 0 6px,transparent 6px 11px)";
+    return el;
+  }
+
+  function runBatch() {
+    batch.innerHTML = "";
+    const W = batch.clientWidth, H = batch.clientHeight;
+    const R = [{x: W*0.22, y: H*0.30, name: "rider A"}, {x: W*0.20, y: H*0.72, name: "rider B"}];
+    const D = [{x: W*0.62, y: H*0.50, name: "driver 1"}, {x: W*0.45, y: H*0.86, name: "driver 2"}, {x: W*0.80, y: H*0.20, name: "driver 3"}];
+    const put = (arr, cls, label) => arr.forEach(p => {
+      const el = document.createElement("div");
+      el.className = cls;
+      el.style.left = (p.x - 7) + "px"; el.style.top = (p.y - 7) + "px";
+      el.title = label;
+      batch.appendChild(el);
+    });
+    put(R, "b-rider", "rider"); put(D, "b-driver", "driver");
+
+    // distances in px
+    const dm = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    readout.innerHTML = "Collecting the ~2s window: 2 requests, 3 candidate drivers. Comparing naive nearest-first vs optimized assignment…";
+
+    // naive: rider A → nearest driver, rider B → nearest remaining
+    const naive = [];
+    const usedN = new Set();
+    R.forEach(r => {
+      let best = null, bd = 1e9;
+      D.forEach(d => { if (!usedN.has(d) && dm(r, d) < bd) { bd = dm(r, d); best = d; } });
+      usedN.add(best); naive.push([r, best]);
+    });
+    // optimal: minimize total pickup distance (brute-force both matchings)
+    const opts = [
+      [[R[0], D[0]], [R[1], D[1]]],
+      [[R[0], D[0]], [R[1], D[2]]],
+      [[R[0], D[1]], [R[1], D[0]]],
+      [[R[0], D[1]], [R[1], D[2]]],
+      [[R[0], D[2]], [R[1], D[0]]],
+      [[R[0], D[2]], [R[1], D[1]]],
+    ];
+    let bestOpt = null, bestCost = 1e9;
+    opts.forEach(o => {
+      const c = dm(o[0][0], o[0][1]) + dm(o[1][0], o[1][1]);
+      if (c < bestCost) { bestCost = c; bestOpt = o; }
+    });
+
+    // draw naive (dashed, red)
+    later(() => {
+      naive.forEach(([r, d]) => batch.appendChild(drawLine(r.x, r.y, d.x, d.y, "rgba(248,81,73,.75)", true)));
+      const naiveCost = naive.reduce((s, [r, d]) => s + dm(r, d), 0);
+      readout.innerHTML = "✗ <span class='bad'>NAIVE nearest-first: total pickup distance " + Math.round(naiveCost) + "px. Rider A stole driver 1 (the driver closest to BOTH riders) — rider B got a bad match. Greedy wins locally, loses globally.</span>";
+    }, 700);
+    // draw optimized (solid, green)
+    later(() => {
+      bestOpt.forEach(([r, d]) => batch.appendChild(drawLine(r.x, r.y, d.x, d.y, "rgba(63,185,80,.9)", false)));
+      const nc = naive.reduce((s, [r, d]) => s + dm(r, d), 0);
+      const imp = Math.round((1 - bestCost / nc) * 100);
+      readout.innerHTML = "✓ <span class='good'>BATCH-MATCHED assignment: total pickup distance " + Math.round(bestCost) + "px — <b>" + imp + "% better than nearest-first</b> (dashed red). The assignment problem minimizes total pickup time across the whole window; ~2s of latency buys 15–20% better ETAs. This is Uber's actual evolution.</span>";
+    }, 1900);
+  }
+
+  document.getElementById("btn-request").onclick = request;
+  document.getElementById("btn-decline").onclick = () => decline(false);
+  document.getElementById("btn-accept").onclick = accept;
+  document.getElementById("btn-batch").onclick = runBatch;
+  document.getElementById("btn-reset").onclick = reset;
+
+  initCity(); startDrift();
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

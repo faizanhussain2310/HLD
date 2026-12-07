@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Instagram · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">📸 Instagram</div>
+  <a class="notes" href="instagram-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Asha posts a beach photo.<br>Ravi sees it ranked, in 300ms.</h1>
+  <p>Three systems you already know, glued together: <b>Netflix's media pipeline</b>, <b>Twitter's fan-out</b>, and a <b>ranker</b>. The value is composing them, not re-deriving them.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>media pipeline + composing patterns</b></span><span class="pill">🧭 pairs with: twitter · netflix-youtube · dropbox-drive</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: scope deliberately</h2>
+  <p class="sub">Say it in one line: <i>"Post photos, scroll a ranked feed, like them."</i> Then ask the questions below.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="📤">Post photo / short video (crop + filter on the phone)</li><li data-i="📰">Home feed: followees + a few suggested, ranked</li><li data-i="❤️">Like / comment</li><li data-i="🔲">Profile grid</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡">Feed open &lt; 300ms, cache-served</li><li data-i="🛡️">Nothing public before <b>moderation</b> says OK</li><li data-i="🌍">Media from CDN, 90%+ edge hits</li><li data-i="🟢"><b>Availability over consistency</b>: a stale count beats a dead app</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="🎈">Stories, Reels (name their shape only)</li><li data-i="✉️">DMs: WhatsApp machinery</li><li data-i="🔎">Explore / search</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Where do crop and filters run?</div><div class="b">On the <b>phone</b>. Never cook images on the hot path: saves our CPU and upload bytes.</div></div></div>
+    <div class="flip"><div><div class="f">Can a post be visible before moderation?</div><div class="b"><b>No.</b> Publish only when green. We accept a few seconds of delay for safety and legal.</div></div></div>
+    <div class="flip"><div><div class="f">Chronological or ranked feed?</div><div class="b">Ranked. Recency is <b>one feature</b> among many. Chronological is the fallback when the ranker is down.</div></div></div>
+    <div class="flip"><div><div class="f">How fresh must my own post be?</div><div class="b">Visible to me right after the pipeline finishes (seconds). Followers: within a minute.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the pipeline dwarfs the uploads</h2>
+  <p class="sub">Drag the sliders. Post rows are tiny. The red cards are what actually limit you.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    Every post becomes <b>~6 renditions</b> (thumb, grid, full size, screen densities). The derived images outnumber uploads 6 to 1, and every view is served as image bytes. Plus at 100M posts a day, <b>moderation is a scaling number</b>, not a footnote.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Bytes and rows live apart: <b>photos go to object storage, metadata goes to a database.</b> Seven entries because each access pattern (post by ID, grid by user, graph, likes, feed candidates) gets its own table or key.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/instagram.html" title="instagram architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/instagram.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one photo, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. Steps 0–8 are the post path (Asha uploads), steps 9–13 the read path (Ravi scrolls). <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two requests, one row</h2>
+  <p class="sub">Step through tick by tick and watch the row in the middle. Same race each time; only the SQL changes.</p>
+  <span class="k">Race 1: Ravi double-taps like on his phone and tablet at once</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: the pipeline publishes while Asha deletes the post</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>📱</span><b>Phone crops and filters</b>, then uploads <b>straight to S3</b> with a presigned URL. Our servers never touch the bytes.</div>
+    <div><span>🖼️</span><b>~6 immutable renditions</b> per post, served from CDN. Immutable = cache forever.</div>
+    <div><span>🛡️</span><b>Moderation gate</b>: ML first, humans for the grey zone. Publish only when green.</div>
+    <div><span>🔀</span><b>Twitter's hybrid fan-out</b> fills a <b>candidate pool</b>; the <b>ranker</b> decides the order.</div>
+    <div><span>❤️</span><b>Likes</b>: a <code>(post, user)</code> primary key for truth, sharded counters for display.</div>
+    <div><span>🛟</span><b>Degrade, don't die</b>: ranker down → chronological; pool lost → pull; edge down → next edge.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Instagram is three systems composed: Twitter's hybrid fan-out feeding a candidate pool, Netflix's rendition pipeline with a moderation gate, and a two-stage ranker on top. Media is immutable and on the CDN, 90%+ edge hits. Likes are approximate hot counters. Stories pull for 24 hours while feed posts push, because the data's lifespan chooses the fan-out direction."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "dau", label: "Daily active users", min: 100e6, max: 2e9, step: 100e6, value: 1e9, fmt },
+    { id: "opens", label: "Feed opens per user / day", min: 5, max: 50, step: 5, value: 20 },
+    { id: "posts", label: "Posts per day", min: 10e6, max: 300e6, step: 10e6, value: 100e6, fmt },
+    { id: "rend", label: "Renditions per post", min: 1, max: 10, step: 1, value: 6 },
+    { id: "mb", label: "MB per post (all renditions)", min: .5, max: 5, step: .5, value: 1, fmt: x => x + " MB" },
+    { id: "esc", label: "Posts escalated to human review", min: .1, max: 2, step: .1, value: .5, fmt: x => x + "%" },
+  ],
+  compute: v => {
+    const rps = v.dau * v.opens / 86400, imgs = rps * 12, origin = imgs * .1, rend = v.posts * v.rend, human = v.posts * v.esc / 100;
+    return [
+      { v: fmt(v.posts / 86400) + "/s", l: "posts written", h: "tiny rows. Boring" },
+      { v: fmt(rps) + "/s", l: "feed reads", h: "cache-served only", pct: rps / 4e3, hot: rps > 200e3 },
+      { v: fmt(rend), l: "renditions / day", h: rend > 300e6 ? "🔥 the biggest worker fleet you run" : "manageable", pct: rend / 1e7, hot: rend > 300e6 },
+      { v: fmt(imgs) + "/s", l: "images served", h: "~12 cards per open", pct: imgs / 5e4 },
+      { v: fmt(origin) + "/s", l: "origin hits at 90% CDN", h: "why immutability matters", pct: origin / 5e3 },
+      { v: bytes(v.posts * v.mb * 1e6), l: "new media / day", h: "~35 PB / year. Object store, tiered" },
+      { v: fmt(human), l: "human reviews / day", h: human > 200e3 ? "🔥 thousands of moderators: a capacity problem" : "a small team", pct: human / 1e4, hot: human > 200e3 },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "S3 (object store)", verdict: "yes", tag: "PICK · BYTES", why: "Photos and renditions. Cheap, durable (11 nines), and the phone uploads <b>directly</b> with a presigned URL. Files are immutable, so the CDN can cache them forever." },
+    { name: "PostgreSQL (sharded by user_id)", verdict: "yes", tag: "PICK · METADATA", why: "Posts, users, follows, likes. Constraints (<code>UNIQUE</code>, <code>PRIMARY KEY</code>) and conditional updates give us dedup and safe status changes. Instagram famously ran sharded Postgres." },
+    { name: "Cassandra", verdict: "side", tag: "ALSO OK", why: "Fine for huge append-only tables (likes, activity). You lose easy conditional updates for the post status machine." },
+    { name: "Storing images in the DB (BLOB)", verdict: "no", tag: "NO", why: "Bloats backups and replicas, can't be served by a CDN, and every view would hit the database. Bytes belong in object storage." },
+    { name: "Redis", verdict: "side", tag: "CACHE", why: "Candidate pools per user, post cards, sharded like counters. All rebuildable from Postgres." },
+    { name: "Kafka", verdict: "side", tag: "EVENT LOG", why: "<code>PostPublished</code> to fan-out, notifications and ranking features. Fed by an outbox, so no lost events." },
+  ],
+  tables: [
+    { name: "posts", store: "PG", short: "one row per post", purpose: "Metadata only: who, caption, which media, and a <b>status</b> that moves one way: PROCESSING → PUBLISHED or REJECTED or DELETED.",
+      cols: [["post_id", "BIGINT", "Snowflake: sorts by time", "PK"], ["user_id", "BIGINT", "shard key", "FK"], ["client_key", "TEXT", "from the app, one per Share tap", "UNIQUE"], ["media_id", "TEXT", "m_9 → s3://media/m_9/…"], ["caption", "TEXT", ""], ["status", "ENUM", "PROCESSING · PUBLISHED · REJECTED · DELETED", "CHECK"], ["created_at", "TIMESTAMPTZ", ""]],
+      rows: [["post_id", "user", "media", "status"], ["3105", "asha", "m_9", "PUBLISHED"], ["3090", "kiran", "m_7", "PUBLISHED"], ["3110", "asha", "m_12", "PROCESSING"]],
+      note: "<code>UNIQUE (user_id, client_key)</code> stops a double tap creating two posts. Index <code>(user_id, post_id DESC)</code> powers the profile grid and celebrity pulls." },
+    { name: "follows", store: "PG", short: "the graph", purpose: "Who follows whom. Fan-out reads it by followee; feed rebuild reads it by follower.",
+      cols: [["follower_id", "BIGINT", "", "PK"], ["followee_id", "BIGINT", "", "PK"], ["created_at", "TIMESTAMPTZ", ""]],
+      note: "Stored twice, sharded both ways (by follower and by followee), so both directions are a single-shard read." },
+    { name: "users", store: "PG", short: "profile + threshold", purpose: "Profile plus <code>follower_count</code>. Fan-out uses it: ≥ 10K followers → celebrity, no push.",
+      cols: [["user_id", "BIGINT", "", "PK"], ["handle", "TEXT", "@asha", "UNIQUE"], ["follower_count", "INT", "approximate"]] },
+    { name: "likes", store: "PG", short: "who liked what", purpose: "One row per (post, user). The primary key <b>is</b> the rule \"one like per person\".",
+      cols: [["post_id", "BIGINT", "", "PK"], ["user_id", "BIGINT", "", "PK"], ["created_at", "TIMESTAMPTZ", ""]],
+      rows: [["post_id", "user_id"], ["3105", "ravi"], ["3105", "meera"]],
+      note: "The count is <b>not</b> <code>COUNT(*)</code> on every view. A Redis counter is bumped only when an insert actually adds a row (Race 1)." },
+    { name: "outbox", store: "PG", short: "events waiting", purpose: "The <code>PostPublished</code> event, written in the <b>same transaction</b> as the status change. A relay sends it to Kafka.",
+      cols: [["id", "BIGSERIAL", "", "PK"], ["post_id", "BIGINT", "", "FK"], ["event", "JSONB", "PostPublished"], ["sent_at", "TIMESTAMPTZ NULL", "NULL = not sent yet"]],
+      note: "Kafka down never loses a publish. Partial index <code>WHERE sent_at IS NULL</code> keeps the relay cheap." },
+    { name: "s3://media/{media_id}/", store: "S3", short: "the bytes", purpose: "<code>raw.jpg</code> plus renditions <code>150.jpg</code>, <code>320.jpg</code>, <code>640.jpg</code>, <code>1080.jpg</code>, and @2x variants. <b>Never overwritten.</b>",
+      cols: [["raw.jpg", "~3 MB", "kept for re-encoding + legal"], ["{size}.webp", "10–300 KB", "deterministic names: a retry overwrites with the same bytes"]],
+      note: "Immutable names mean the CDN caches with a 1-year TTL. Editing a photo = a new media_id." },
+    { name: "pool:{user} · like:{post}#k", store: "Redis", short: "feed + counters", purpose: "<code>pool:ravi</code> is a sorted set of ~500 candidate post IDs (score = post_id). The ranker picks from it. <code>like:3105#0..15</code> are sharded counters.",
+      cols: [["pool:ravi", "ZSET", "capped at 500, ZADD is idempotent"], ["like:3105#k", "INT", "display = sum, shown as \"1.2M\""], ["card:{post}", "JSON", "hydrated card, ~99% hits"]] },
+  ],
+});
+
+/* ───── journey ───── */
+const PG = "🗄️ Postgres", S3 = "🪣 S3", R = "⚡ Redis", AP = "📱 Asha's phone", RP = "📱 Ravi's phone", CD = "🌍 CDN";
+SD.journey(document.getElementById("journey"), {
+  key: "instagram",
+  hops: [
+    { id: "app", icon: "📱", name: "Asha's app", sub: "crop · filter · upload", type: "client", about: {
+        what: "Crops and filters the photo <b>on the phone</b>, makes a <code>client_key</code> for this Share tap, and uploads the bytes straight to S3 in chunks.",
+        why: "Phones have spare CPU; our servers don't need to do it. Uploading directly to S3 keeps 3MB files off our API servers.",
+        fails: "Network drops mid-upload. Multipart upload resumes from the last finished chunk with the same upload ID. Nothing is posted until the upload completes.",
+        analogy: "Packing your own parcel at home, then dropping it at the depot yourself." } },
+    { id: "post", icon: "⚙️", name: "Post Svc", sub: "row + upload URL", type: "service", about: {
+        what: "Creates the post row as <b>PROCESSING</b> and hands back a <b>presigned S3 URL</b>: a short-lived permission to upload one file.",
+        why: "The row exists first so retries and the pipeline have something to point at. The URL lets the phone skip our servers for the heavy bytes.",
+        fails: "Stateless. A double tap or a retry hits <code>UNIQUE (user_id, client_key)</code> and gets the same post back. No duplicate posts.",
+        analogy: "A cloakroom ticket: you get the ticket first, then hand over the coat." } },
+    { id: "s3", icon: "🪣", name: "S3", sub: "raw + renditions", type: "db", about: {
+        what: "Object storage for the raw upload and every rendition. Files are written once, never changed.",
+        why: "Cheap, practically never loses data, and scales without us. Immutable files are perfect for a CDN.",
+        fails: "Regional S3 trouble is rare; uploads retry with backoff, and reads come from the CDN anyway. Cross-region replication covers the worst case.",
+        analogy: "A warehouse. Things go in sealed boxes and never get repacked." } },
+    { id: "media", icon: "🏭", name: "Media pipeline", sub: "renditions + moderation", type: "workers", about: {
+        what: "Triggered by the upload. Makes <b>~6 renditions</b>, then runs <b>moderation</b>: an ML model first, humans for the unsure cases.",
+        why: "Every screen needs a different size; serving a 3MB original to a thumbnail wastes bandwidth. Moderation must happen <b>before</b> anyone sees it.",
+        fails: "A worker dies mid-resize. The job was never acked, so the queue redelivers it. Rendition names are deterministic, so redoing one just overwrites the same file.",
+        analogy: "A photo lab: prints every size you need, and a checker looks at each before it goes on display." } },
+    { id: "db", icon: "🗄️", name: "Postgres", sub: "posts · graph · likes", type: "db", about: {
+        what: "The metadata truth: <code>posts</code>, <code>users</code>, <code>follows</code>, <code>likes</code>, <code>outbox</code>. Sharded by user_id.",
+        why: "Status changes need conditional updates (<code>WHERE status = 'PROCESSING'</code>), and dedup needs unique keys. Postgres gives both.",
+        fails: "A shard primary dies: a replica is promoted in ~20s. In-flight transactions roll back cleanly; the pipeline retries the status update.",
+        analogy: "The catalogue card for each photo in the warehouse: where it is and whether it's on show." } },
+    { id: "fan", icon: "📮", name: "Kafka → fan-out", sub: "push to followers", type: "queue", about: {
+        what: "The outbox relay publishes <code>PostPublished</code>. Fan-out workers (Twitter's hybrid) push the post ID into followers' candidate pools, unless the author is a celebrity.",
+        why: "Fan-out is slow work; Asha shouldn't wait for it. The queue absorbs bursts and replays after crashes.",
+        fails: "Kafka down: the event waits in the outbox. Worker dies: offset not committed, event replays, <code>ZADD</code> is a no-op the second time.",
+        analogy: "A newsletter mailroom: letters queue up, the clerks work through them, nothing is lost if one clerk goes home." } },
+    { id: "pool", icon: "⚡", name: "Candidate pool", sub: "pool:{user}", type: "cache", about: {
+        what: "Per user, a Redis sorted set of ~500 recent post IDs from people they follow. Not the feed itself: the <b>candidates</b> for the ranker.",
+        why: "Ranking 500 candidates is fast; ranking every post from 300 followees on each open is not.",
+        fails: "Lost: rebuild by pull from <code>follows</code> + each followee's latest posts. Slower first open, nothing lost.",
+        analogy: "A shortlist of applicants. The interviewer (ranker) picks the order." } },
+    { id: "feed", icon: "🧠", name: "Feed Svc + ranker", sub: "merge · score", type: "service", about: {
+        what: "Takes the pool, merges in celebrity posts and a few suggested ones, then the <b>ranker</b> scores each (closeness, recency, likes so far) and returns the top 12.",
+        why: "Ranking is the product. Recency is just one feature. Two stages (cheap candidates, then a heavy scorer) keep it under 300ms.",
+        fails: "Ranker slow or down: fall back to <b>newest first</b>. Ordering is a feature, not a dependency.",
+        analogy: "A newspaper editor choosing which stories go on the front page." } },
+    { id: "cdn", icon: "🌍", name: "CDN edge", sub: "serves images", type: "cache", about: {
+        what: "Edge servers near users (Mumbai, Delhi, …) cache renditions. The phone asks for the size that fits its screen.",
+        why: "Images are most of the bytes. Serving them from 20ms away is fast for Ravi and keeps our origin almost idle.",
+        fails: "An edge goes down: DNS / anycast sends Ravi to the next closest edge. A cold edge asks an <b>origin shield</b>, which merges identical misses into one S3 read.",
+        analogy: "Neighbourhood shops stocking copies, instead of everyone driving to the factory." } },
+    { id: "reader", icon: "👀", name: "Ravi's app", sub: "scrolls + likes", type: "client", about: {
+        what: "Opens the app, gets 12 ranked cards with image URLs, loads images from the CDN, and sends likes.",
+        why: "Pages with a cursor of <code>(rank_score, post_id)</code>, which stays stable while the ranked list keeps changing.",
+        fails: "Network drops: retry the GET. A like is retried with the same <code>(post, user)</code>, so it can't count twice.",
+        analogy: "Flipping through a magazine someone made for you that morning." } },
+  ],
+  initial: {
+    [AP + " › screen"]: "Beach pic, filtered",
+    [PG + " › posts[3105]"]: "(none)",
+    [PG + " › outbox"]: "(none)",
+    [S3 + " › media/m_9"]: "(none)",
+    [R + " › pool:ravi"]: "3090, 3071, … (500)",
+    [R + " › like:3105"]: "0",
+    [CD + " › m_9/1080"]: "not cached",
+    [RP + " › feed"]: "closed",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Asha crops and adds a filter <b>on her phone</b>, taps <b>Share</b>. The app makes <code>client_key = k_42</code> for this tap.", set: { [AP + " › screen"]: "⏳ sharing" } },
+    /*1*/ { hop: "post", text: "Post Svc inserts <code>posts(3105, asha, k_42, m_9, PROCESSING)</code> and returns a <b>presigned S3 URL</b> valid for 15 min.", set: { [PG + " › posts[3105]"]: "PROCESSING" } },
+    /*2*/ { hop: "s3", text: "The phone uploads 3MB <b>straight to S3</b> in 5 chunks (multipart). Our servers never touch the bytes.", set: { [S3 + " › media/m_9"]: "raw.jpg ✓" } },
+    /*3*/ { hop: "media", text: "S3 fires an event. A pipeline worker makes <b>6 renditions</b>: 150, 320, 640, 1080 px, plus @2x.", set: { [S3 + " › media/m_9"]: "raw + 6 renditions" } },
+    /*4*/ { hop: "media", text: "Moderation: the ML model scores it 0.02 (clearly fine). <b>Green.</b> No human needed." },
+    /*5*/ { hop: "db", text: "One transaction: <code>UPDATE posts SET status = PUBLISHED WHERE id = 3105 AND status = 'PROCESSING'</code> + an <b>outbox</b> row.", set: { [PG + " › posts[3105]"]: "PUBLISHED", [PG + " › outbox"]: "1 unsent" } },
+    /*6*/ { hop: "app", text: "Asha's app gets a push: <b>✓ Shared</b>. It's in her grid.", set: { [AP + " › screen"]: "✓ Shared (in grid)" } },
+    /*7*/ { hop: "fan", text: "The relay publishes <code>PostPublished 3105</code>. A worker sees Asha has <b>300 followers</b> (under 10K) → push.", set: { [PG + " › outbox"]: "sent ✓" } },
+    /*8*/ { hop: "pool", text: "<code>ZADD pool:ravi 3105 3105</code>, trim to 500. Same for her other 299 followers.", set: { [R + " › pool:ravi"]: "3105, 3090, 3071, …" } },
+    /*9*/ { hop: "reader", text: "Ravi opens Instagram.", set: { [RP + " › feed"]: "⏳ loading" } },
+    /*10*/{ hop: "feed", text: "Feed Svc reads 500 candidates, merges posts from the 2 celebrities Ravi follows (pulled live), and adds 3 suggested posts." },
+    /*11*/{ hop: "feed", text: "The ranker scores ~500 in 40ms. Asha is a close friend and the post is fresh: <b>#2</b>. Top 12 returned with cursor <code>(0.81, 3020)</code>.", set: { [RP + " › feed"]: "12 cards · Asha at #2" } },
+    /*12*/{ hop: "cdn", text: "Ravi's phone asks the Mumbai edge for <code>m_9/1080.webp</code>. First request: miss → origin shield → S3 → cached for a year.", set: { [CD + " › m_9/1080"]: "cached (Mumbai)" } },
+    /*13*/{ hop: "reader", text: "Ravi sees the beach photo and double-taps <b>❤️</b>. <code>INSERT likes(3105, ravi)</code> adds a row → <code>INCR like:3105#4</code>.", set: { [R + " › like:3105"]: "1", [RP + " › feed"]: "❤️ liked Asha's photo" } },
+  ],
+  failures: [
+    { id: "upload", hop: "app", title: "Upload drops at 60%", at: 2, resume: 3, steps: [
+      { hop: "app", kind: "bad", text: "Asha walks into a lift. The upload dies after chunk 3 of 5.", set: { [S3 + " › media/m_9"]: "chunks 1–3 of 5" } },
+      { hop: "app", kind: "retry", text: "Signal back. The app asks S3 which chunks it has, and sends <b>only chunks 4 and 5</b> with the same upload ID." },
+      { hop: "s3", kind: "fix", text: "Complete multipart → <code>raw.jpg</code> is whole. The pipeline only ever sees a <b>finished</b> file.", set: { [S3 + " › media/m_9"]: "raw.jpg ✓" } },
+    ]},
+    { id: "double", hop: "post", title: "Double tap on Share", at: 2, resume: 2, steps: [
+      { hop: "app", kind: "bad", text: "Asha taps Share twice. A second request arrives with the <b>same k_42</b>." },
+      { hop: "post", kind: "fix", text: "<code>INSERT … ON CONFLICT (user_id, client_key) DO NOTHING</code> → existing row 3105. Return the <b>same post and URL</b>. One post." },
+      { hop: "app", kind: "info", text: "The app ignores the duplicate answer; the upload carries on ↓" },
+    ]},
+    { id: "resize", hop: "media", title: "Pipeline worker dies", at: 3, resume: 4, steps: [
+      { hop: "media", kind: "bad", text: "The worker crashes after 3 of 6 renditions. It never <b>acked</b> the job.", set: { "down:media": true, [S3 + " › media/m_9"]: "raw + 3 renditions" } },
+      { hop: "media", kind: "retry", text: "After the visibility timeout (60s) the queue hands the job to another worker.", set: { "down:media": false } },
+      { hop: "s3", kind: "fix", text: "It redoes all 6. Same names, same bytes, so the 3 that existed are just overwritten. Done.", set: { [S3 + " › media/m_9"]: "raw + 6 renditions" } },
+    ]},
+    { id: "moderation", hop: "media", title: "Moderation flags it", at: 4, steps: [
+      { hop: "media", kind: "bad", text: "ML scores 0.7: not sure. The post goes to a <b>human review queue</b>. It stays PROCESSING, <b>invisible to everyone else</b>." },
+      { hop: "media", kind: "info", text: "A reviewer looks within minutes (SLA by risk). Verdict: breaks the rules." },
+      { hop: "db", kind: "fix", text: "<code>UPDATE posts SET status = 'REJECTED' WHERE status = 'PROCESSING'</code>. No outbox row, so <b>no fan-out ever happens</b>. Raw kept for appeals.", set: { [PG + " › posts[3105]"]: "REJECTED" } },
+      { hop: "app", kind: "fix", text: "Asha is told why and can appeal. Nobody else ever saw it.", set: { [AP + " › screen"]: "✗ Not shared (appeal?)" } },
+    ]},
+    { id: "dbdown", hop: "db", title: "Postgres shard fails over", at: 5, resume: 6, steps: [
+      { hop: "db", kind: "bad", text: "Asha's shard primary dies during the publish transaction. It <b>rolls back</b>: still PROCESSING, no outbox row.", set: { "down:db": true } },
+      { hop: "media", kind: "retry", text: "The pipeline retries the publish step with backoff. Renditions and moderation are already done; nothing redone." },
+      { hop: "db", kind: "fix", text: "Replica promoted (~20s). The conditional UPDATE + outbox commit. Had it run twice, the second would match <b>0 rows</b>.", set: { "down:db": false, [PG + " › posts[3105]"]: "PUBLISHED", [PG + " › outbox"]: "1 unsent" } },
+    ]},
+    { id: "kafka", hop: "fan", title: "Kafka down", at: 7, resume: 8, steps: [
+      { hop: "fan", kind: "bad", text: "Kafka is down. The relay can't publish.", set: { "down:fan": true } },
+      { hop: "db", kind: "info", text: "Fine: the event sits in the <b>outbox</b>, committed with the post. Asha already saw ✓ Shared." },
+      { hop: "fan", kind: "fix", text: "Kafka back. The relay retries and sends. Workers push to followers a minute late.", set: { "down:fan": false, [PG + " › outbox"]: "sent ✓" } },
+    ]},
+    { id: "worker", hop: "fan", title: "Fan-out worker dies", at: 8, resume: 9, steps: [
+      { hop: "fan", kind: "bad", text: "The worker dies after 120 of 300 followers (Ravi included). Offset not committed.", set: { "down:fan": true, [R + " › pool:ravi"]: "3105, 3090, 3071, …" } },
+      { hop: "fan", kind: "retry", text: "Another worker replays the event for all 300.", set: { "down:fan": false } },
+      { hop: "pool", kind: "fix", text: "<code>ZADD pool:ravi 3105</code> again changes nothing. <b>Ravi has it once.</b>" },
+    ]},
+    { id: "poollost", hop: "pool", title: "Candidate pool lost", at: 10, resume: 10, steps: [
+      { hop: "pool", kind: "bad", text: "The Redis shard with <code>pool:ravi</code> came back empty after a failover.", set: { "down:pool": true, [R + " › pool:ravi"]: "(lost)" } },
+      { hop: "db", kind: "retry", text: "Pull: Ravi's <code>follows</code> (250 people) → each one's latest posts by index <code>(user_id, post_id DESC)</code>, in parallel." },
+      { hop: "pool", kind: "fix", text: "Merge, keep 500, write back. This open is ~400ms instead of 150ms. <b>Nothing lost.</b>", set: { "down:pool": false, [R + " › pool:ravi"]: "rebuilt: 3105, 3090, …" } },
+    ]},
+    { id: "ranker", hop: "feed", title: "Ranker times out", at: 11, resume: 12, steps: [
+      { hop: "feed", kind: "bad", text: "The ranker misses its 60ms budget (bad model deploy).", set: { "down:feed": true } },
+      { hop: "feed", kind: "fix", text: "Fallback: <b>newest first</b> from the same candidates. Asha's fresh post lands at #1. Ravi still gets a feed.", set: { [RP + " › feed"]: "12 cards · newest first", "down:feed": false } },
+      { hop: "feed", kind: "info", text: "Alert fires; the deploy is rolled back. Ordering is a feature, not a dependency." },
+    ]},
+    { id: "edge", hop: "cdn", title: "CDN edge down", at: 12, resume: 13, steps: [
+      { hop: "cdn", kind: "bad", text: "The Mumbai edge is down. The image request fails.", set: { "down:cdn": true } },
+      { hop: "reader", kind: "retry", text: "The phone retries; DNS / anycast now points to the <b>Chennai</b> edge. A bit slower." },
+      { hop: "cdn", kind: "fix", text: "Chennai misses, asks the <b>origin shield</b>, which collapses thousands of identical misses into one S3 read.", set: { "down:cdn": false, [CD + " › m_9/1080"]: "cached (Chennai)" } },
+    ]},
+    { id: "viral", hop: "reader", title: "Post goes viral", at: 13, steps: [
+      { hop: "reader", kind: "bad", text: "A celebrity reshares it: <b>10M likes an hour</b>. One counter key on one Redis core can't keep up." },
+      { hop: "reader", kind: "fix", text: "Likes spread over <b>16 counter shards</b> (<code>like:3105#0..15</code>), flushed to Postgres in batches. Display \"1.2M\".", set: { [R + " › like:3105"]: "≈ 1.2M (16 shards)" } },
+      { hop: "fan", kind: "info", text: "Asha crosses 10K followers, so her <b>next</b> post skips push and is pulled at read time." },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Ravi double-taps the photo on his <b>phone</b> and his <b>tablet</b> at the same instant. He should count as <b>one</b> like.",
+  lanes: { a: "📱 Phone: like 3105", b: "📲 Tablet: like 3105" },
+  row: "likes(3105, ravi) + count", initial: { rows: "0", count: "41" },
+  strategies: [
+    { name: "Check, then insert + count", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT … WHERE post=3105 AND user=ravi</code> → none" },
+      { lane: "b", text: "Same SELECT → none" },
+      { lane: "a", text: "<code>INSERT</code> + <code>INCR</code>", set: { rows: "1", count: "42" } },
+      { lane: "b", kind: "bad", text: "<code>INSERT</code> + <code>INCR</code>", set: { rows: "2 😱", count: "43" } },
+    ], verdict: "💥 Ravi liked it <b>twice</b>. Check-then-act has a gap; both devices slipped through." },
+    { name: "Primary key (post, user)", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>INSERT likes(3105, ravi)</code> ✓ → <code>INCR</code>", set: { rows: "1", count: "42" } },
+      { lane: "b", kind: "bad", text: "<code>INSERT</code> → duplicate key error… but the app still ran <code>INCR</code>", set: { count: "43" } },
+    ], verdict: "✅ The row is right, but the <b>count drifted</b>: the counter was bumped even though the insert failed." },
+    { name: "INSERT … ON CONFLICT DO NOTHING, INCR only if inserted", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>INSERT … ON CONFLICT DO NOTHING</code> → <b>1 row</b> → <code>INCR</code>", set: { rows: "1", count: "42" } },
+      { lane: "b", kind: "ok", text: "Same → <b>0 rows</b> → skip <code>INCR</code>" },
+    ], verdict: "🏆 The database decides once, and the counter follows the database. Recon recounts nightly to fix any drift from crashes." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "The pipeline finishes moderation and publishes post 3105 <b>at the same moment</b> Asha changes her mind and taps Delete.",
+  lanes: { a: "🏭 Pipeline: publish", b: "📱 Asha: delete" },
+  row: "posts[3105]", initial: { status: "PROCESSING", "fanned out?": "no", lock: null },
+  strategies: [
+    { name: "Blind UPDATEs", tag: "bad", steps: [
+      { lane: "b", text: "<code>UPDATE posts SET status='DELETED'</code>", set: { status: "DELETED" } },
+      { lane: "a", kind: "bad", text: "<code>UPDATE posts SET status='PUBLISHED'</code> + outbox", set: { status: "PUBLISHED", "fanned out?": "yes 😱" } },
+    ], verdict: "💥 The post Asha deleted is <b>resurrected</b> and pushed to 300 feeds. Last writer wins, and it was the wrong one." },
+    { name: "SELECT … FOR UPDATE", tag: "good", steps: [
+      { lane: "b", text: "<code>SELECT … FOR UPDATE</code> → PROCESSING, locked", set: { lock: "Asha" } },
+      { lane: "a", kind: "retry", text: "<code>SELECT … FOR UPDATE</code> → ⏳ waits" },
+      { lane: "b", kind: "ok", text: "Set DELETED, COMMIT", set: { status: "DELETED", lock: null } },
+      { lane: "a", kind: "ok", text: "Reads DELETED → don't publish" },
+    ], verdict: "✅ Correct, but a round trip holds a row lock. Fine here; heavier than needed." },
+    { name: "Conditional UPDATE (state machine)", tag: "great", steps: [
+      { lane: "b", kind: "ok", text: "<code>UPDATE … SET status='DELETED' WHERE status IN ('PROCESSING','PUBLISHED')</code> → 1 row", set: { status: "DELETED" } },
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET status='PUBLISHED' WHERE status='PROCESSING'</code> → <b>0 rows</b> → no outbox row" },
+    ], verdict: "🏆 Each transition states what it expects. The loser matches <b>0 rows</b> and does nothing. No locks held while thinking. Had publish won, delete would still win next and fan-out readers filter DELETED posts." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🖼️ Media pipeline", bad: "Resize on the upload request. The phone waits, and one big video blocks an API server.", good: "Async workers, but serve the original everywhere. Thumbnails download 3MB.", great: "Phone does filters; <b>direct S3 upload</b>; async <b>~6 immutable renditions</b>; CDN with a 1-year TTL." },
+  { name: "🛡️ Moderation", bad: "Publish, then remove on reports. Harmful content is seen by thousands first.", good: "Humans review every post. Safe, but 100M a day is impossible.", great: "<b>ML pre-screen</b>, humans only for the grey zone, <b>publish only when green</b>. Review capacity is planned like servers." },
+  { name: "📰 Feed", bad: "Query every followee's posts and sort on each open. Melts at 230K reads/s.", good: "Twitter-style push timeline, newest first. Fast, but not ranked.", great: "Hybrid fan-out fills a <b>candidate pool</b>; a <b>two-stage ranker</b> orders it. Recency is one feature." },
+  { name: "🎈 Stories (v2)", bad: "Push stories like posts. Millions of writes for something that dies in 24h.", good: "Push, then TTL-delete. Still paying fan-out for throwaway data.", great: "<b>Pull at view time</b> from tiny, hot, 24h-cached trays. <b>The data's lifespan picks the fan-out direction.</b>" },
+  { name: "📄 Ranked pagination", bad: "Offset paging. The ranked list reorders between pages: repeats and gaps.", good: "Cursor by post_id. Stable, but ignores rank.", great: "Cursor = <b>(rank_score, post_id)</b> over a page set cached for a few minutes." },
+  { name: "🗃️ One posts table?", bad: "One table serves feed, grid, comments and explore. Every hot path fights the others.", good: "Read replicas. Helps load, not the different query shapes.", great: "<b>One store per access pattern</b>: KV for cards, (user, time) for grid, by-post for comments, vectors for explore." },
+]);
+</script>
+</body>
+</html>

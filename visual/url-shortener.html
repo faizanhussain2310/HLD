@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>URL Shortener · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🔗 URL Shortener</div>
+  <a class="notes" href="url-shortener-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>One shorten. A million clicks.<br>Every click in milliseconds.</h1>
+  <p>Everyone has read the blog post. You stand out on <b>how codes are made</b>, <b>keeping clicks in cache</b>, and the <b>one viral link</b>.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>code generation + cache-everything reads</b></span><span class="pill">📐 defining number: <b>100:1 read:write</b></span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Turn a long URL into a short code. Every click on the code redirects, fast."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="✂️"><code>shorten(long_url)</code> → 7-char code</li><li data-i="↪️"><code>GET /code</code> → redirect</li><li data-i="🗑️">Delete a link</li><li data-i="📊">v2 pick: click counts (say why)</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡">Redirect p99 &lt; 20 ms</li><li data-i="🟢"><b>Available over consistent</b> (except delete)</li><li data-i="🎲">Codes not guessable</li><li data-i="♾️">A code is never reused</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="🏷️">Custom aliases (separate namespace, ≥ 8 chars)</li><li data-i="⏰">Expiry, QR codes (no design impact)</li><li data-i="🧩">Dedupe same URL → same code</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Same long URL twice: same code?</div><div class="b">No. Dedupe needs a second index for almost no saving at ~600 GB/year.</div></div></div>
+    <div class="flip"><div><div class="f">Do we need click analytics?</div><div class="b">Counts yes, but <b>async</b>. Never slow a redirect to count it. That also means 302, not 301.</div></div></div>
+    <div class="flip"><div><div class="f">How stale can a redirect be?</div><div class="b">Minutes is fine: links don't change. <b>Except delete</b>: a deleted link must stop fast.</div></div></div>
+    <div class="flip"><div><div class="f">Read:write ratio?</div><div class="b">Assume <b>100:1</b>. Viral links go 1000:1. Design the read path first.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: tiny numbers, say so</h2>
+  <p class="sub">Drag the sliders. Writes and storage stay boring. Watch the red cards.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    ~40 writes a second is nothing. The <b>read:write ratio</b> is the design: clicks dwarf creates, so the read path lives in cache. The real risks are <b>code collisions</b> as the table fills and <b>one viral code</b> melting one cache shard.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">There is one question asked a million times: <b>code → long URL</b>. No joins. That is a key-value lookup, so <b>one main table</b>. The rest is a cache copy of it and an analytics stream on the side.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/url-shortener.html" title="url-shortener architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/url-shortener.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one link, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. Alice creates a link, Bob clicks it. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two requests, one key</h2>
+  <p class="sub">Step through tick by tick and watch the key in the middle.</p>
+  <span class="k">Race 1: two pods draw the same code</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: a viral link's cache entry expires (stampede)</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🎲</span><b>Random 7-char base62</b> (3.5 trillion codes): no coordination, not guessable.</div>
+    <div><span>🧱</span><b>Conditional put</b> (<code>if not exists</code>): a collision just means draw again.</div>
+    <div><span>⚡</span><b>Cache everything</b>: rows are tiny and never change, ~99% of clicks never touch the DB.</div>
+    <div><span>↪️</span><b>302, not 301</b>: 301 is cached by browsers and your analytics go to zero.</div>
+    <div><span>🔥</span><b>Viral link</b>: local L1 cache + hot-key replicas. Immutable rows make caching free.</div>
+    <div><span>📮</span><b>Clicks go to Kafka after the redirect</b>. Delete purges the cache; codes are never reused.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"At 40 writes a second this isn't a throughput problem. Random 7-char codes with a conditional insert: coordination-free, unguessable, collisions negligible. Reads are 100 to 1 with tiny immutable rows, so cache everything in Redis with a local L1 for viral links. 302 so we keep analytics, which flow async through Kafka. Delete purges the cache, and codes are never reused."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e12 ? (n / 1e12).toFixed(1) + "T" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "month", label: "New links per month", min: 10e6, max: 1e9, step: 10e6, value: 100e6, fmt },
+    { id: "ratio", label: "Clicks per link (read:write)", min: 10, max: 1000, step: 10, value: 100, fmt: x => x + ":1" },
+    { id: "peak", label: "Peak multiplier", min: 2, max: 20, step: 1, value: 10, fmt: x => x + "×" },
+    { id: "size", label: "Bytes per row", min: 200, max: 2000, step: 100, value: 500, fmt: x => x + " B" },
+    { id: "years", label: "Years kept", min: 1, max: 10, step: 1, value: 5, fmt: x => x + " yr" },
+    { id: "len", label: "Code length (base62)", min: 6, max: 8, step: 1, value: 7, fmt: x => x + " chars" },
+  ],
+  compute: v => {
+    const w = v.month / (30 * 86400), r = w * v.ratio, peak = r * v.peak, total = v.month * 12 * v.years, space = Math.pow(62, v.len), fill = total / space * 100;
+    return [
+      { v: fmt(w) + "/s", l: "writes (shorten)", h: "tiny: one DB handles it" },
+      { v: fmt(r) + "/s", l: "avg clicks" },
+      { v: fmt(peak) + "/s", l: "peak clicks", h: "one Redis shard ≈ 100K ops/s", pct: peak / 2000, hot: peak > 100000 },
+      { v: bytes(total * v.size), l: "storage, all years", h: "boring" },
+      { v: fmt(space), l: "possible codes", h: "62^" + v.len },
+      { v: fill < .01 ? "<0.01%" : fill.toFixed(2) + "%", l: "chance a new code collides", h: fill > 1 ? "🔥 retries add up → longer codes" : "draw again on collision: negligible", pct: fill * 10, hot: fill > 1 },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "DynamoDB / Cassandra", verdict: "yes", tag: "PICK", why: "Pure <code>get(code)</code> / <code>put(code)</code>, no joins. Scales by hash of code with zero effort. <b>Conditional put</b> (<code>attribute_not_exists</code> / <code>IF NOT EXISTS</code>) makes collisions safe." },
+    { name: "PostgreSQL", verdict: "side", tag: "ALSO OK", why: "<code>code PRIMARY KEY</code> works fine at 40 writes/s, and you get free secondary indexes (e.g. list my links). Say both honestly; pick the one your team runs." },
+    { name: "MySQL auto-increment ID", verdict: "no", tag: "NO (as the code)", why: "Base62 of 1, 2, 3… is <b>guessable</b>: anyone can walk every link you have. It also ties all writes to one counter." },
+    { name: "Redis", verdict: "side", tag: "CACHE", why: "<code>url:{code}</code> → long URL. ~99% of clicks are served here in ~1 ms. Losing it costs latency, never data." },
+    { name: "Kafka", verdict: "side", tag: "CLICK STREAM", why: "Click events go here <b>after</b> the redirect. Never on the hot path." },
+    { name: "ClickHouse", verdict: "side", tag: "ANALYTICS", why: "Per-code counts, geo and referrer, precomputed by stream jobs. Never a live <code>COUNT(*)</code> on a click." },
+  ],
+  tables: [
+    { name: "urls", store: "KV", short: "the only real table", purpose: "One row per short code. The code <b>is</b> the key, so a lookup is one hash and one read. Rows never change after creation (except delete).",
+      cols: [["code", "CHAR(7)", "random base62", "PK"], ["long_url", "TEXT", "≤ 2 KB, http/https only"], ["owner_id", "BIGINT", "who created it"], ["status", "ENUM", "ACTIVE · PENDING_SCAN · DELETED · BLOCKED"], ["created_at", "TIMESTAMP", ""], ["expires_at", "TIMESTAMP NULL", "optional TTL"]],
+      rows: [["code", "long_url", "owner", "status"], ["aB3xK9q", "shop.example.com/diwali-sale?…", "alice", "ACTIVE"], ["Zz91kQa", "news.example.org/2024/…", "carol", "ACTIVE"], ["p0Lm2Xc", "bad-login.example.ru", "mallory", "BLOCKED"]],
+      note: "Write with <code>put … if attribute_not_exists(code)</code>: the store refuses a second row with the same code. Partition by hash of code. A deleted row stays as a <b>tombstone</b>, so the code is never handed out again. Optional GSI on <code>owner_id</code> for \"my links\"." },
+    { name: "url:{code}", store: "Redis", short: "the read path", purpose: "Not a table: a Redis key. A copy of <code>urls.long_url</code> for the click path. Written on create, refilled on a miss.",
+      cols: [["key", "url:aB3xK9q", ""], ["value", "long_url | DELETED", "tombstone keeps deleted links from hitting the DB"], ["TTL", "24h, refreshed on miss", "even for permanent links: keeps memory for the hot ones"]],
+      note: "Eviction: <code>allkeys-lru</code>. The 20% of links that get 80% of clicks stay hot. Delete does <code>DEL url:code</code> after the DB write." },
+    { name: "clicks", store: "Kafka", short: "click events", purpose: "One event per redirect, sent after the 302 goes out.",
+      cols: [["event_id", "UUID", "for dedupe in the aggregator"], ["code", "CHAR(7)", "partition key"], ["ts", "TIMESTAMP", ""], ["country / referrer / ua", "TEXT", ""]],
+      note: "Partitioned by code, so one aggregator owns each code's counter. Keep 7 days for replay." },
+    { name: "click_counts", store: "ClickHouse", short: "precomputed stats", purpose: "Counts per code per minute, built by the stream job. The stats page reads only this.",
+      cols: [["code", "CHAR(7)", "", "PK"], ["minute", "DATETIME", "", "PK"], ["clicks", "UInt64", ""], ["by_country", "Map", ""]],
+      rows: [["code", "minute", "clicks"], ["aB3xK9q", "10:05", "1"], ["aB3xK9q", "10:06", "48210"]],
+      note: "Ordered by <code>(code, minute)</code>. Summing minutes gives any range fast." },
+  ],
+});
+
+/* ───── journey ───── */
+const AL = "📱 Alice", KV = "🗄️ KV store", R = "⚡ Redis", BOB = "📱 Bob", K = "📮 Kafka", CH = "📊 Counts";
+SD.journey(document.getElementById("journey"), {
+  key: "url-shortener",
+  hops: [
+    { id: "alice", icon: "📱", name: "Alice", sub: "creates the link", type: "client", about: {
+        what: "Alice pastes a long sale link and taps <b>Shorten</b>. She then shares the short link in WhatsApp groups.",
+        why: "This is the rare side: about 1 create for every 100 clicks.",
+        fails: "If the reply is lost she taps again. Worst case: a second code for the same URL. Harmless (500 bytes).",
+        analogy: "Someone dropping a parcel at a locker and getting a locker number." } },
+    { id: "gw", icon: "🚪", name: "API Gateway", sub: "auth · rate limit", type: "service", about: {
+        what: "Checks login on <code>POST /urls</code> and rate-limits creates (say 20 a minute per user). Clicks pass through without login.",
+        why: "Shorteners attract spam bots. Cheap limits on creates stop most abuse before it costs anything.",
+        fails: "Stateless copies behind a load balancer. Over the limit: 429 + Retry-After, nothing written.",
+        analogy: "The front desk that stops someone from renting 10,000 lockers at once." } },
+    { id: "svc", icon: "⚙️", name: "Shortener svc", sub: "stateless pods", type: "service", about: {
+        what: "One stateless service with two jobs. <b>Create</b>: validate, scan, draw a random code, save. <b>Redirect</b>: look up the code and reply 302.",
+        why: "No session anywhere, so any pod can serve any request. That is what makes the click path scale by just adding pods.",
+        fails: "A pod dies: the load balancer routes around it. A crash before the save writes nothing; after the save it leaves one unused row.",
+        analogy: "Locker attendants. Any one of them can open any locker." } },
+    { id: "scan", icon: "🛡️", name: "URL scanner", sub: "phishing check", type: "special", about: {
+        what: "Checks the long URL against a blocklist and a safe-browsing service before we hand out a code.",
+        why: "Phishers love shorteners: the short link hides the bad domain. Mentioning this unprompted is a maturity signal.",
+        fails: "If it is down, don't block creation. Save the link as <code>PENDING_SCAN</code>, scan it later, and show a warning page until then.",
+        analogy: "The X-ray machine at the locker entrance." } },
+    { id: "kv", icon: "🗄️", name: "KV store", sub: "the truth", type: "db", about: {
+        what: "DynamoDB/Cassandra class. One table: <code>code → long_url</code>. A <b>conditional put</b> refuses a code that already exists.",
+        why: "One access pattern, no joins, easy to shard by code. Postgres is also fine at this size.",
+        fails: "Replicated 3 ways. A throttled partition or failover means retry with backoff. It's only on the click path for cache misses.",
+        analogy: "The locker room itself. Each number opens exactly one locker." } },
+    { id: "redis", icon: "⚡", name: "Redis cache", sub: "~99% of clicks", type: "cache", about: {
+        what: "<code>url:{code}</code> → long URL. Written when the link is created, refilled on a miss, LRU-evicted.",
+        why: "Clicks are 100× creates and the rows never change: the textbook \"cache everything\" case. Cheaper than read replicas.",
+        fails: "Down: fall through to the KV store. Slower for a few minutes, nothing lost. One viral key can melt one shard: add a local L1 cache.",
+        analogy: "A sticky note of the most-used locker numbers by the door." } },
+    { id: "bob", icon: "📱", name: "Bob", sub: "clicks the link", type: "client", about: {
+        what: "Bob taps <code>sho.rt/aB3xK9q</code> in WhatsApp. His browser follows the 302 to the real page.",
+        why: "This is the hot side. Every millisecond here is multiplied by millions of clicks.",
+        fails: "With 301 his browser caches the redirect forever and never asks us again, so his clicks vanish from analytics.",
+        analogy: "Someone with a locker number walking up to collect the parcel." } },
+    { id: "kafka", icon: "📮", name: "Kafka", sub: "click events", type: "queue", about: {
+        what: "After the redirect is sent, the pod publishes a click event. Partitioned by code.",
+        why: "Counting must never slow a click. Kafka keeps 7 days, so the counts can be rebuilt by replay.",
+        fails: "Down: events wait in a small buffer in the pod, oldest dropped if full. Redirects keep working; counts are a bit low.",
+        analogy: "A tally book at the door. If the pen runs out, people still get their parcels." } },
+    { id: "agg", icon: "📊", name: "Aggregator", sub: "counts per code", type: "workers", about: {
+        what: "A stream job that reads clicks, counts per code per minute, and writes to ClickHouse.",
+        why: "Precompute, never query live. The stats page reads ready-made numbers.",
+        fails: "Crash: restart from the last saved Kafka offset. Replayed events are skipped by <code>event_id</code>.",
+        analogy: "The clerk who adds up the tally book every minute." } },
+  ],
+  initial: {
+    [AL + " › screen"]: "paste long URL",
+    [KV + " › urls[aB3xK9q]"]: "empty",
+    [R + " › url:aB3xK9q"]: "empty",
+    [BOB + " › browser"]: "WhatsApp chat",
+    [K + " › clicks"]: "empty",
+    [CH + " › aB3xK9q"]: "0 clicks",
+  },
+  happy: [
+    /*0*/ { hop: "alice", text: "Alice pastes <code>shop.example.com/diwali-sale?utm=…</code> (180 chars) and taps <b>Shorten</b>.", set: { [AL + " › screen"]: "⏳ shortening" } },
+    /*1*/ { hop: "gw", text: "Gateway checks her login and her create limit (20/min). Fine." },
+    /*2*/ { hop: "svc", text: "A pod checks the URL: http/https, under 2 KB, not our own domain (no redirect loops)." },
+    /*3*/ { hop: "scan", text: "Blocklist + safe-browsing check: <b>clean</b>." },
+    /*4*/ { hop: "svc", text: "Draw 7 random base62 chars → <code>aB3xK9q</code>. One of 3.5 trillion. No counter, no coordination." },
+    /*5*/ { hop: "kv", text: "<code>put urls(aB3xK9q) if not exists</code> → OK. The store itself guarantees no overwrite.", set: { [KV + " › urls[aB3xK9q]"]: "→ shop…/diwali · alice · ACTIVE" } },
+    /*6*/ { hop: "redis", text: "Write-through: <code>SET url:aB3xK9q … EX 86400</code>. The first click won't even miss.", set: { [R + " › url:aB3xK9q"]: "→ shop…/diwali (24h)" } },
+    /*7*/ { hop: "alice", text: "Alice gets <b>sho.rt/aB3xK9q</b> and shares it in 10 WhatsApp groups.", set: { [AL + " › screen"]: "✓ sho.rt/aB3xK9q" } },
+    /*8*/ { hop: "bob", text: "Bob taps the link: <code>GET sho.rt/aB3xK9q</code>.", set: { [BOB + " › browser"]: "⏳ loading" } },
+    /*9*/ { hop: "svc", text: "Any pod takes it. No login on clicks. It asks the cache first." },
+    /*10*/{ hop: "redis", text: "<code>GET url:aB3xK9q</code> → <b>hit</b> in ~1 ms. The KV store isn't touched." },
+    /*11*/{ hop: "bob", text: "<b>302 Found</b>, <code>Location: shop…/diwali</code>. Bob is on the sale page about 15 ms after tapping.", set: { [BOB + " › browser"]: "✓ Diwali sale page" } },
+    /*12*/{ hop: "kafka", text: "<b>After</b> the response, the pod publishes a click event (code, time, country).", set: { [K + " › clicks"]: "1 event" } },
+    /*13*/{ hop: "agg", text: "The aggregator counts it into the 10:05 bucket. Alice's stats page shows 1 click.", set: { [CH + " › aB3xK9q"]: "1 click" } },
+  ],
+  failures: [
+    { id: "ratelimit", hop: "gw", title: "Create limit hit", at: 1, resume: 2, steps: [
+      { hop: "gw", kind: "bad", text: "Alice's bulk script sends 500 shortens in a minute. <b>429 + Retry-After: 30</b>. Nothing was written." },
+      { hop: "alice", kind: "retry", text: "The script waits 30s and slows down to 20/min." },
+      { hop: "gw", kind: "fix", text: "Under the limit. Forward ↓" },
+    ]},
+    { id: "podcrash", hop: "svc", title: "Pod crashes mid-create", at: 4, resume: 4, steps: [
+      { hop: "svc", kind: "bad", text: "The pod dies before saving anything. Alice's request times out.", set: { "down:svc": true } },
+      { hop: "alice", kind: "retry", text: "The app retries after 1s. Safe: <b>nothing was written</b>, so nothing to clean up." },
+      { hop: "svc", kind: "fix", text: "The load balancer sends it to another pod. (Had it crashed <i>after</i> the save, Alice would get a second code and one unused row stays. 500 bytes, harmless.)", set: { "down:svc": false } },
+    ]},
+    { id: "phish", hop: "scan", title: "Phishing URL", at: 3, steps: [
+      { hop: "scan", kind: "bad", text: "The URL is on the blocklist: a fake bank login page." },
+      { hop: "svc", kind: "fix", text: "<b>400 Rejected</b> before any code is made. Nothing stored." },
+      { hop: "alice", kind: "info", text: "\"This link looks unsafe.\" Alerting on repeat offenders feeds the abuse team.", set: { [AL + " › screen"]: "✗ unsafe link blocked" } },
+    ]},
+    { id: "scandown", hop: "scan", title: "Scanner down", at: 3, resume: 4, steps: [
+      { hop: "scan", kind: "bad", text: "The safe-browsing API times out.", set: { "down:scan": true } },
+      { hop: "svc", kind: "info", text: "Don't block every create on one vendor. Save the link as <b>PENDING_SCAN</b>; clicks get a warning page until it's checked." },
+      { hop: "scan", kind: "fix", text: "A background job rescans pending links when the API is back: clean → ACTIVE.", set: { "down:scan": false } },
+    ]},
+    { id: "collision", hop: "kv", title: "Code already taken", at: 4, resume: 6, steps: [
+      { hop: "kv", kind: "bad", text: "The first draw was <code>Zz91kQa</code>. <code>put … if not exists</code> → <b>condition failed</b>: Carol has owned it since 2024." },
+      { hop: "svc", kind: "retry", text: "Just draw again → <code>aB3xK9q</code>. Carol's link was never touched." },
+      { hop: "kv", kind: "fix", text: "Put succeeds. At 1% table fill this happens once per 100 creates; at 7 chars we're far below that.", set: { [KV + " › urls[aB3xK9q]"]: "→ shop…/diwali · alice · ACTIVE" } },
+    ]},
+    { id: "kvdown", hop: "kv", title: "KV store throttles", at: 5, resume: 6, steps: [
+      { hop: "kv", kind: "bad", text: "The partition is throttled during a failover. The put returns an error.", set: { "down:kv": true } },
+      { hop: "svc", kind: "retry", text: "Retry the <b>same code</b> with backoff (100 ms, 200 ms, 400 ms) + jitter. The conditional put makes a retry safe." },
+      { hop: "kv", kind: "fix", text: "Third try succeeds.", set: { "down:kv": false, [KV + " › urls[aB3xK9q]"]: "→ shop…/diwali · alice · ACTIVE" } },
+    ]},
+    { id: "redisdown", hop: "redis", title: "Redis lost", at: 10, resume: 11, steps: [
+      { hop: "redis", kind: "bad", text: "The Redis shard restarts empty.", set: { "down:redis": true, [R + " › url:aB3xK9q"]: "empty" } },
+      { hop: "kv", kind: "fix", text: "Fall through to the KV store: ~8 ms instead of ~1 ms. <b>Slower, never wrong</b>: the cache isn't the truth." },
+      { hop: "redis", kind: "fix", text: "Back up. The miss refills the key. Within minutes the hot links are cached again.", set: { "down:redis": false, [R + " › url:aB3xK9q"]: "→ shop…/diwali (24h)" } },
+    ]},
+    { id: "viral", hop: "redis", title: "Viral link: hot key", at: 10, resume: 11, steps: [
+      { hop: "redis", kind: "bad", text: "The Diwali link goes viral: <b>200K clicks/s on one key</b>. All of it lands on one Redis shard → CPU 100%.", set: { "down:redis": true } },
+      { hop: "svc", kind: "fix", text: "Each pod keeps a <b>local L1 cache</b> (5s TTL). The row never changes, so caching it everywhere is free correctness." },
+      { hop: "redis", kind: "fix", text: "For more: <b>replicate the hot key</b> (<code>url:aB3xK9q#0…#7</code>) across shards, reads pick one at random. Your GoRedis internals story fits here.", set: { "down:redis": false } },
+    ]},
+    { id: "perm301", hop: "bob", title: "301 kills analytics", at: 11, resume: 12, steps: [
+      { hop: "bob", kind: "bad", text: "We replied <b>301 Moved Permanently</b>. Bob's browser caches it. His next 20 clicks never reach us.", set: { [BOB + " › browser"]: "✓ sale page (cached 301)" } },
+      { hop: "agg", kind: "info", text: "Server load drops, but click counts are way too low. Alice thinks her campaign flopped." },
+      { hop: "svc", kind: "fix", text: "Use <b>302 Found</b>: every click comes back to us. It's a product call: 301 for raw speed, 302 to keep analytics.", set: { [BOB + " › browser"]: "✓ Diwali sale page" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka down", at: 12, resume: 13, steps: [
+      { hop: "kafka", kind: "bad", text: "Kafka is down. The click event can't be published.", set: { "down:kafka": true } },
+      { hop: "svc", kind: "info", text: "Bob already got his 302. The event waits in a small in-pod buffer; if it fills, the oldest drop. Counts are approximate, which is fine.", set: { [K + " › clicks"]: "buffered in pod" } },
+      { hop: "kafka", kind: "fix", text: "Kafka is back. The buffer flushes.", set: { "down:kafka": false, [K + " › clicks"]: "1 event" } },
+    ]},
+    { id: "aggcrash", hop: "agg", title: "Aggregator crashes", at: 13, steps: [
+      { hop: "agg", kind: "bad", text: "The aggregator crashes after counting but <b>before saving its Kafka offset</b>.", set: { "down:agg": true } },
+      { hop: "agg", kind: "retry", text: "It restarts and re-reads from the last saved offset. Bob's event comes again.", set: { "down:agg": false } },
+      { hop: "agg", kind: "fix", text: "It skips <code>event_id</code>s it already counted. Count stays correct.", set: { [CH + " › aB3xK9q"]: "1 click" } },
+    ]},
+    { id: "delete", hop: "redis", title: "Deleted link still works", at: 14, steps: [
+      { hop: "alice", kind: "bad", text: "Alice deletes the link (wrong price in it). The KV row is marked DELETED, but Redis still has it for 24h.", set: { [KV + " › urls[aB3xK9q]"]: "DELETED (tombstone)", [AL + " › screen"]: "link deleted" } },
+      { hop: "bob", kind: "info", text: "Bob clicks again and still lands on the old page. <b>This is the one place stale reads hurt.</b>" },
+      { hop: "redis", kind: "fix", text: "The delete path also writes <code>url:aB3xK9q → DELETED</code> after the DB update.", set: { [R + " › url:aB3xK9q"]: "DELETED" } },
+      { hop: "bob", kind: "fix", text: "Next click: <b>410 Gone</b>. The code stays a tombstone and is <b>never reused</b>: old copies are still out there in chats.", set: { [BOB + " › browser"]: "410 link removed" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Alice and Carol shorten at the same instant on two pods. By rare luck both draw <b>aB3xK9q</b>. Only one may own it.",
+  lanes: { a: "⚙️ Pod 1: Alice's link", b: "⚙️ Pod 2: Carol's link" },
+  row: "urls[aB3xK9q]", initial: { owner: "none", "links broken": "0" },
+  strategies: [
+    { name: "Check, then insert", tag: "bad", steps: [
+      { lane: "a", text: "<code>get(aB3xK9q)</code> → none" },
+      { lane: "b", text: "<code>get(aB3xK9q)</code> → none" },
+      { lane: "a", kind: "ok", text: "<code>put</code> → Alice's URL", set: { owner: "alice" } },
+      { lane: "b", kind: "bad", text: "<code>put</code> → Carol's URL <b>overwrites it</b>", set: { owner: "carol", "links broken": "1 😱" } },
+    ], verdict: "💥 Alice already shared the link. <b>Her readers now land on Carol's page.</b> The gap between check and write is the bug." },
+    { name: "Counter + base62", tag: "good", steps: [
+      { lane: "a", text: "Pod 1 holds ID block 1000–1999 → takes 1042 → <code>00000Gm</code>", set: { owner: "alice" } },
+      { lane: "b", kind: "ok", text: "Pod 2 holds block 2000–2999 → takes 2042 → <code>00000x4</code>. Different code by design." },
+    ], verdict: "✅ No collisions ever, no retries. <b>But</b> codes are sequential: anyone can walk every link you have by counting. Needs a block allocator too." },
+    { name: "Conditional put", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>put if not exists</code> → OK", set: { owner: "alice" } },
+      { lane: "b", kind: "bad", text: "<code>put if not exists</code> → <b>condition failed</b>" },
+      { lane: "b", kind: "retry", text: "Draw again → <code>Qm7tR2w</code>" },
+      { lane: "b", kind: "ok", text: "<code>put if not exists</code> → OK. Carol gets Qm7tR2w" },
+    ], verdict: "🏆 <b>The store refuses the second write.</b> Random keeps codes unguessable, the condition keeps them unique, and the retry almost never happens at 62^7." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "The viral Diwali link's cache entry <b>expires</b>. In the same millisecond, thousands of clicks miss. Two pods shown; imagine 500 more.",
+  lanes: { a: "⚙️ Pod 1: click", b: "⚙️ Pod 2: click" },
+  row: "url:aB3xK9q in Redis", initial: { cache: "expired", "KV reads": "0" },
+  strategies: [
+    { name: "Everyone reads the DB", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET</code> → miss" },
+      { lane: "b", text: "<code>GET</code> → miss" },
+      { lane: "a", text: "Read KV store", set: { "KV reads": "1" } },
+      { lane: "b", kind: "bad", text: "Read KV store (and so do 500 other pods)", set: { "KV reads": "502 😱" } },
+      { lane: "a", kind: "ok", text: "<code>SET</code> cache", set: { cache: "→ shop…/diwali" } },
+    ], verdict: "💥 <b>Cache stampede.</b> One expiry turns into a burst of DB reads on one partition, exactly at peak." },
+    { name: "Single-flight lock", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET lock:aB3xK9q NX EX 2</code> → won → read KV", set: { "KV reads": "1" } },
+      { lane: "b", kind: "retry", text: "Lock taken → wait 20 ms, re-check cache" },
+      { lane: "a", kind: "ok", text: "<code>SET</code> cache, release lock", set: { cache: "→ shop…/diwali" } },
+      { lane: "b", kind: "ok", text: "Cache hit" },
+    ], verdict: "✅ One DB read per expiry. <b>Cost:</b> losers wait a few ms, and every request still hits one Redis shard." },
+    { name: "L1 cache + refresh before expiry", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Local L1 hit (5s TTL). Near expiry, <b>one</b> background refresh runs", set: { "KV reads": "1" } },
+      { lane: "b", kind: "ok", text: "Local L1 hit. No Redis call, no wait" },
+      { lane: "a", kind: "ok", text: "Refresh done → Redis and L1 updated", set: { cache: "→ shop…/diwali (fresh)" } },
+    ], verdict: "🏆 The row <b>never changes</b>, so serving a copy is always correct. Clicks never see a miss, and the hot shard is barely touched." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🎲 Making codes", bad: "Auto-increment + base62. Unique, but <b>anyone can enumerate</b> every link.", good: "Hash the URL (MD5 → first 7 chars). Same URL = same code, but truncation still collides.", great: "<b>Random 62^7 + conditional put</b>. No coordination, unguessable, retry on the rare collision. (Snowflake-style ID blocks if you need order.)" },
+  { name: "⚡ Read scaling", bad: "Read replicas of the DB. More ops for less effect.", good: "Redis in front. ~99% hit rate on tiny rows.", great: "Redis + <b>local L1</b> for hot links + shard by hash of code. The easiest sharding story in HLD; say so." },
+  { name: "🔥 Viral link", bad: "Add Redis shards. One key lives on <b>one shard</b>, so nothing changes.", good: "Local in-process cache with a short TTL.", great: "<b>L1 cache + hot-key replicas</b> (<code>#0…#7</code>). Immutable rows make it free. Your GoRedis internals fit here." },
+  { name: "↪️ 301 vs 302", bad: "301 by default. Browsers cache it and <b>analytics go to zero</b>.", good: "302 everywhere. Every click counted, more load.", great: "<b>302 when analytics matter</b>, 301 for links that opted out. A product call; make it out loud." },
+  { name: "🗑️ Delete", bad: "Delete the row and reuse the code. <b>Old shares now open someone else's link.</b>", good: "Tombstone in the DB; the cache serves stale for up to 24h.", great: "Tombstone + <b>purge the cache key</b> on delete → 410 Gone. Codes are never reused." },
+  { name: "📊 Analytics", bad: "<code>UPDATE count = count + 1</code> on every click. One hot row, slower redirects.", good: "Async event to Kafka, count in a batch job hourly.", great: "Kafka → <b>stream aggregation</b> → ClickHouse per minute. Dedupe by event_id. Same shape as your CDN analytics pipeline." },
+]);
+</script>
+</body>
+</html>

@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Twitter · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🐦 Twitter</div>
+  <a class="notes" href="twitter-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Priya tweets once.<br>Bob sees it in a second.</h1>
+  <p>Posting is rare, scrolling is constant. The interview is about <b>who does the work</b>: the poster (push) or the reader (pull), and what to do when one account has 60M followers.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>fan-out + celebrity problem</b></span><span class="pill">🧭 pairs with: instagram · notification</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Post tweets, follow people, scroll a feed, fast."</i> Then ask the questions below.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="✍️">Post a tweet (≤ 280 chars)</li><li data-i="➕">Follow / unfollow</li><li data-i="📜">Home timeline: newest first, paginated</li><li data-i="❤️">Like</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡">Feed open p99 &lt; 200ms</li><li data-i="👀">My own tweet: <b>instant</b></li><li data-i="⏳">Others' tweets: within seconds (eventual)</li><li data-i="🟢"><b>Availability over consistency</b> (AP)</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="🧠">"For you" ranking (name the shape only)</li><li data-i="✉️">DMs: a different design (WhatsApp)</li><li data-i="🔎">Search, trends</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Chronological or ranked feed?</div><div class="b">Chronological for v1. Ranking is a layer on top of the same candidate list.</div></div></div>
+    <div class="flip"><div><div class="f">How fresh must others' tweets be?</div><div class="b">A few seconds late is fine. That lets fan-out run <b>async</b> through a queue.</div></div></div>
+    <div class="flip"><div><div class="f">Do like counts need to be exact?</div><div class="b"><b>No.</b> "1.2M" is fine. That frees us to count in memory and flush later.</div></div></div>
+    <div class="flip"><div><div class="f">Biggest account size?</div><div class="b">~100M followers. Power law: most users have ~100. That gap drives the whole design.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the follower math is the point</h2>
+  <p class="sub">Drag the sliders. Storage stays boring. The red cards are what actually limit you.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    A normal tweet means ~100 timeline writes. <b>One celebrity tweet means 100M.</b> Same feature, a million times the work, mostly for followers who never open the app that day. That asymmetry is the interview.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Every read is "by ID" or "by user, newest first". No joins, no money. So a wide-column store for truth and Redis for timelines. Eight entries because <b>each hot read path gets its own table</b>: one per access pattern, never one table that serves all of them badly.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/twitter.html" title="twitter architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/twitter.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one tweet, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. Steps 0–7 are the write path (Priya posts), steps 8–13 are the read path (Bob scrolls). <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: many writers, one key</h2>
+  <p class="sub">Step through tick by tick and watch the key in the middle. Same race each time; only the command changes.</p>
+  <span class="k">Race 1: a viral tweet, thousands of likes a second, one counter</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: a replayed fan-out writing the same tweet into Bob's timeline</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🔀</span><b>Hybrid fan-out</b>: push for normal accounts, pull-merge at read time for celebrities (≥ 10K followers).</div>
+    <div><span>📋</span><b>Timeline = capped Redis sorted set</b> of tweet IDs (800). O(1)-ish reads at 175K/s, ~200GB total.</div>
+    <div><span>❄️</span><b>Snowflake IDs</b> sort by time. Sort by ID everywhere; clocks lie.</div>
+    <div><span>📮</span><b>Kafka between post and fan-out</b>: poster waits for 1 write, not 100M. Replays after crashes.</div>
+    <div><span>🧾</span><b>Cursor pagination</b> (<code>older than id X</code>), never offset. New tweets don't shift your page.</div>
+    <div><span>🛟</span><b>Everything degrades to pull.</b> Redis lost? Rebuild from Cassandra. You pay latency, not correctness.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Hybrid fan-out: push for the 99% of accounts, pull-merge for celebrities where push costs explode. Feeds are capped Redis sets, cheap reads at 175K QPS. Snowflake IDs give free ordering and cursor pagination. Consistency per feature: own tweet instant, others in seconds, counts approximate. And when things fail, everything falls back to the pull path, which is why it stays in the design."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "dau", label: "Daily active users", min: 50e6, max: 500e6, step: 50e6, value: 300e6, fmt },
+    { id: "opens", label: "Feed opens per user / day", min: 10, max: 100, step: 10, value: 50 },
+    { id: "tw", label: "Tweets per user / day", min: .2, max: 2, step: .1, value: .7 },
+    { id: "fol", label: "Average followers", min: 50, max: 500, step: 50, value: 100 },
+    { id: "celeb", label: "Biggest account's followers", min: 1e6, max: 150e6, step: 1e6, value: 100e6, fmt },
+    { id: "cap", label: "Timeline cap (IDs per user)", min: 200, max: 1600, step: 200, value: 800 },
+  ],
+  compute: v => {
+    const tps = v.dau * v.tw / 86400, rps = v.dau * v.opens / 86400, fan = tps * v.fol, mem = v.dau * v.cap * 8;
+    return [
+      { v: fmt(tps) + "/s", l: "tweets written", h: "rare. One insert each" },
+      { v: fmt(rps) + "/s", l: "timeline reads", h: rps > 100e3 ? "🔥 only RAM keeps up → Redis" : "a DB could almost do it", pct: rps / 3e3, hot: rps > 100e3 },
+      { v: fmt(fan) + "/s", l: "fan-out writes (push)", h: "normal accounts, async workers", pct: fan / 1e5 },
+      { v: fmt(v.celeb), l: "inserts for ONE celebrity tweet", h: v.celeb > 1e6 ? "🔥 minutes of work → skip push, pull at read" : "push is fine", pct: v.celeb / 1.5e6, hot: v.celeb > 1e6 },
+      { v: bytes(mem), l: "timeline cache RAM", h: "× ~3 with replicas + set overhead. Bounded", pct: mem / 2e10 },
+      { v: bytes(v.dau * v.tw * 1000 * 365), l: "tweet storage / year", h: "~1KB each. Boring" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Cassandra", verdict: "yes", tag: "PICK", why: "Writes are cheap, it shards by partition key on its own, and \"newest tweets by user\" is one partition read with a clustering key. Replication factor 3, QUORUM writes: one node dying is a non-event." },
+    { name: "DynamoDB", verdict: "side", tag: "ALSO OK", why: "Same key-value shape, managed. Pick whichever your team runs." },
+    { name: "PostgreSQL", verdict: "side", tag: "WOULD WORK", why: "2.3K tweets/s fits on Postgres today. Say that, then say you pick KV for growth headroom because there are no joins to lose." },
+    { name: "Neo4j / graph DB", verdict: "no", tag: "NO", why: "We only ever need <b>one hop</b>: \"who follows X\". Two plain tables do that. A graph DB is a new system for a query we never run." },
+    { name: "Redis", verdict: "side", tag: "CACHE", why: "Timelines (capped sorted sets), tweet cards and like counters. Fast and losable: everything in it can be rebuilt from Cassandra." },
+    { name: "Kafka", verdict: "side", tag: "EVENT LOG", why: "Carries <code>TweetPosted</code> to fan-out workers. Holds the work, replays it after a worker crash." },
+  ],
+  tables: [
+    { name: "tweets", store: "Cassandra", short: "the truth, by ID", purpose: "Every tweet forever, looked up by ID. The ID is a <b>Snowflake</b>: time-ordered, so sorting by ID is sorting by time.",
+      cols: [["tweet_id", "BIGINT", "Snowflake: time + machine + sequence", "PK"], ["user_id", "BIGINT", "author"], ["text", "TEXT", "≤ 280 chars", "CHECK"], ["ref_tweet_id", "BIGINT NULL", "retweet / reply. One column, no new pipeline"], ["created_at", "TIMESTAMP", "display only, never for sorting"]],
+      rows: [["tweet_id", "user", "text"], ["1790", "priya", "Chai > coffee"], ["1788", "arjun", "Standup in 5"]],
+      note: "Partition key = tweet_id, so load spreads evenly. Batch reads of 20 IDs hit 20 partitions in parallel." },
+    { name: "tweets_by_user", store: "Cassandra", short: "profile + celebrity pull", purpose: "Same tweets, stored again by author, newest first. Powers profile pages and the <b>read-time merge</b> of celebrity tweets.",
+      cols: [["user_id", "BIGINT", "partition key", "PK"], ["tweet_id", "BIGINT", "clustering key, DESC", "PK"]],
+      rows: [["user_id", "tweet_id"], ["virat", "1785"], ["virat", "1760"], ["priya", "1790"]],
+      note: "Writing twice (denormalising) is normal in Cassandra: one table per query." },
+    { name: "followers", store: "Cassandra", short: "who reads me", purpose: "The direction fan-out needs: \"give me everyone who follows Priya\". Read in pages of 1,000, never loaded whole.",
+      cols: [["followee_id", "BIGINT", "partition key", "PK"], ["follower_id", "BIGINT", "clustering key", "PK"]],
+      rows: [["followee_id", "follower_id"], ["priya", "bob"], ["priya", "meera"]],
+      note: "A celebrity's partition is 100M rows: a giant hot edge. That is one more reason celebrities skip push." },
+    { name: "follows", store: "Cassandra", short: "who I read", purpose: "The other direction: \"who does Bob follow\". Used to rebuild a lost timeline and to find which celebrities to merge at read time.",
+      cols: [["follower_id", "BIGINT", "partition key", "PK"], ["followee_id", "BIGINT", "clustering key", "PK"], ["is_celebrity", "BOOLEAN", "copied in, so the read path skips a lookup"]],
+      note: "Follow and unfollow write both tables. Unfollow does <b>not</b> scrub timelines: we filter at read time." },
+    { name: "users", store: "Cassandra", short: "the threshold check", purpose: "Profile plus <code>follower_count</code>. The fan-out worker checks it: ≥ 10K means celebrity, so skip push.",
+      cols: [["user_id", "BIGINT", "", "PK"], ["handle", "TEXT", "@priya", "UNIQUE"], ["follower_count", "COUNTER", "approximate is fine"], ["last_active_at", "TIMESTAMP", "skip push to users inactive 30+ days"]] },
+    { name: "post_dedup", store: "Cassandra", short: "double-tap guard", purpose: "Maps the app's request ID to the tweet it created, so a retried POST returns the same tweet instead of posting twice.",
+      cols: [["user_id + request_id", "TEXT", "priya:r_55", "PK"], ["tweet_id", "BIGINT", "the result to replay"]],
+      note: "<code>INSERT … IF NOT EXISTS</code> (a lightweight transaction) with a 24h TTL. Only on the write path, which is rare, so its cost is fine." },
+    { name: "tl:{user_id}", store: "Redis", short: "the home timeline", purpose: "A sorted set of tweet IDs, score = tweet_id. <code>ZADD</code> then trim to 800. Reading a page is one <code>ZREVRANGE</code>.",
+      cols: [["key", "tl:bob", ""], ["member / score", "1790 / 1790", "same tweet twice = still one entry"], ["cap", "800", "nobody scrolls further"]],
+      note: "We use a sorted set, not a list, so a replayed fan-out <b>can't create duplicates</b> (see Race 2). Lost? Rebuild from follows + tweets_by_user." },
+    { name: "card:{id} · like:{id}", store: "Redis", short: "hydration + counters", purpose: "<code>card:{id}</code> holds the rendered tweet (author, text) for batch <code>MGET</code>, ~99% hits. <code>like:{id}#k</code> are sharded like counters, flushed to Cassandra every few seconds.",
+      cols: [["card:1790", "JSON", "TTL 24h, refilled on miss"], ["like:1790#0..15", "INT", "16 shards for hot tweets; display = sum"]] },
+  ],
+});
+
+/* ───── journey ───── */
+const C = "🗄️ Cassandra", R = "⚡ Redis", K = "📮 Kafka", PP = "📱 Priya's phone", BP = "📱 Bob's phone";
+SD.journey(document.getElementById("journey"), {
+  key: "twitter",
+  hops: [
+    { id: "app", icon: "📱", name: "Priya's app", sub: "makes request ID", type: "client", about: {
+        what: "The phone app. When Priya taps Tweet it creates a <b>request ID</b> (<code>r_55</code>) and sends it with the text. Retries reuse it.",
+        why: "If the response is lost, the app retries. The request ID lets the server say \"already posted, here it is\" instead of posting twice.",
+        fails: "Phone loses network. The app keeps the draft and retries with the same request ID. Worst case: a short \"posting…\" spinner.",
+        analogy: "A numbered raffle ticket. Hand it in twice, you still get one entry." } },
+    { id: "gw", icon: "🚪", name: "API Gateway", sub: "auth · rate limit", type: "service", about: {
+        what: "The front door. Checks the login token and the rate limit (say 300 tweets per 3 hours), then routes the request.",
+        why: "Stops spam bots and stuck retry loops before they cost anything. Every service behind it can skip auth.",
+        fails: "Many stateless copies behind a load balancer. Over the limit → 429 + Retry-After. Nothing was written, so retrying is safe.",
+        analogy: "A ticket gate at a station: checks your pass, stops the crowd surge." } },
+    { id: "tweet", icon: "⚙️", name: "Tweet Svc", sub: "validate · ID · save", type: "service", about: {
+        what: "Validates the text, stamps a <b>Snowflake ID</b>, saves the tweet, publishes <code>TweetPosted</code> to Kafka, and answers Priya.",
+        why: "It does only the cheap part (1 insert, 1 publish). The expensive part, copying to 100 or 100M timelines, is handed to workers.",
+        fails: "Stateless pods. A crash before the answer → the app retries with the same request ID; <code>post_dedup</code> returns the saved tweet and the event is re-sent.",
+        analogy: "A post office counter: stamps your letter and drops it in the sorting bin. It doesn't deliver it." } },
+    { id: "db", icon: "🗄️", name: "Cassandra", sub: "tweets · graph", type: "db", about: {
+        what: "The source of truth: <code>tweets</code>, <code>tweets_by_user</code>, <code>followers</code>, <code>follows</code>, <code>users</code>. Every row on 3 replicas.",
+        why: "Every query is by key, never a join. Cassandra shards itself and takes writes fast. QUORUM (2 of 3) keeps reads and writes consistent enough.",
+        fails: "One node down: QUORUM still has 2 of 3. The missed write is replayed to it later (hinted handoff). Two nodes down for a key: writes fail and the app retries.",
+        analogy: "Three copies of the same register in three offices. Any two agreeing is good enough." } },
+    { id: "kafka", icon: "📮", name: "Kafka", sub: "TweetPosted", type: "queue", about: {
+        what: "A durable log of \"a tweet was posted\" events. Fan-out workers read it at their own pace and remember how far they got (the offset).",
+        why: "Fan-out is slow and bursty. The queue lets Priya get her answer in 100ms while workers grind through followers. And it <b>replays</b> after a crash.",
+        fails: "A broker dies: a replica becomes leader in seconds. The Tweet Svc retries the publish with backoff. Events already written are not lost.",
+        analogy: "An order rail in a kitchen. The waiter clips the ticket and leaves; the cooks work through it." } },
+    { id: "fan", icon: "🔧", name: "Fan-out workers", sub: "push to followers", type: "workers", about: {
+        what: "Reads <code>TweetPosted</code>, checks the author's follower count, and if under 10K, writes the tweet ID into <b>each follower's timeline</b>.",
+        why: "Pre-building feeds makes reads instant. Reads are 100× more common than writes, so moving work to the write side pays off, except for celebrities.",
+        fails: "A worker dies mid-job. It never committed its Kafka offset, so another worker replays the event. <code>ZADD</code> is idempotent, so no duplicates.",
+        analogy: "A newspaper delivery crew. Normal papers go door to door; a paper with 60M readers goes on a newsstand instead." } },
+    { id: "redis", icon: "⚡", name: "Timeline cache", sub: "tl:{user} sets", type: "cache", about: {
+        what: "Redis holds every active user's home timeline: a sorted set of up to 800 tweet IDs. Reading a page is one command.",
+        why: "175K reads a second of tiny lists: exactly what RAM is for. 300M × 800 × 8 bytes ≈ 200GB, bounded.",
+        fails: "A shard is lost. No tweet is lost: Cassandra has them all. The timeline is rebuilt by pull on the next open. You pay latency, not correctness.",
+        analogy: "A pre-packed lunchbox. If it's lost, you can still cook from the pantry; it just takes longer." } },
+    { id: "tl", icon: "🧩", name: "Timeline Svc", sub: "read + merge", type: "service", about: {
+        what: "Serves the feed: takes 20 IDs from Bob's timeline, <b>merges in his celebrities' latest tweets</b> (pulled at read time), sorts by ID, hydrates cards.",
+        why: "This is where the hybrid comes together: pushed tweets plus pulled celebrity tweets. Each reader pulls only the few celebrities they follow.",
+        fails: "Stateless. A pod dies → the load balancer retries another pod; a GET is safe to retry. A slow celebrity read is skipped and shown on the next refresh.",
+        analogy: "A waiter assembling your plate: the pre-cooked items plus a few dishes made fresh." } },
+    { id: "card", icon: "🃏", name: "Card cache", sub: "tweet by ID", type: "cache", about: {
+        what: "Redis map from tweet ID to the full card (author, text, counts). One <code>MGET</code> for 20 IDs, ~99% hits.",
+        why: "The timeline holds only IDs (8 bytes each). The text lives once, here and in Cassandra, not copied into 100M timelines.",
+        fails: "Down or cold: batch-read the 20 tweets from Cassandra and refill. Slower page, same content.",
+        analogy: "Your contacts list: the call log stores numbers, the contacts app fills in the names." } },
+    { id: "reader", icon: "👀", name: "Bob's app", sub: "scrolls the feed", type: "client", about: {
+        what: "Bob's phone. Asks for page 1, then pages with a <b>cursor</b>: \"tweets older than id X\".",
+        why: "New tweets arrive while Bob scrolls. A cursor never shifts; an offset (\"skip 20\") would show repeats.",
+        fails: "Network drops: retry the same GET with the same cursor. Reads change nothing, so retries are free.",
+        analogy: "A bookmark in a book. Pages added at the front don't move your bookmark." } },
+  ],
+  initial: {
+    [PP + " › screen"]: "Draft: Chai > coffee",
+    [C + " › tweets"]: "Priya's last: 1702",
+    [K + " › TweetPosted"]: "(none)",
+    [K + " › fan-out offset"]: "9000",
+    [R + " › tl:bob"]: "1788, 1771, … (800)",
+    [R + " › card:1790"]: "(none)",
+    [BP + " › feed"]: "closed",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Priya taps <b>Tweet</b>: \"Chai > coffee\". The app creates request ID <code>r_55</code>; any retry reuses it.", set: { [PP + " › screen"]: "⏳ posting" } },
+    /*1*/ { hop: "gw", text: "Gateway checks her login token and the rate limit. Both pass." },
+    /*2*/ { hop: "tweet", text: "Tweet Svc checks length (≤ 280) and stamps Snowflake ID <b>1790</b>. Bigger ID = newer tweet." },
+    /*3*/ { hop: "db", text: "Insert into <code>tweets</code>, <code>tweets_by_user</code> and <code>post_dedup(priya:r_55 → 1790)</code>. QUORUM: 2 of 3 replicas ack.", set: { [C + " › tweets"]: "1790 · Chai > coffee" } },
+    /*4*/ { hop: "kafka", text: "Publish <code>TweetPosted{1790, priya}</code> at offset 9001.", set: { [K + " › TweetPosted"]: "1790 @ offset 9001" } },
+    /*5*/ { hop: "app", text: "Priya sees <b>✓ Posted</b> in ~100ms, and her own feed shows it straight away. She never waits for fan-out.", set: { [PP + " › screen"]: "✓ Posted (in her feed)" } },
+    /*6*/ { hop: "fan", text: "A worker reads offset 9001. Priya has <b>100 followers</b>, under the 10K line → <b>push</b>. It pages through <code>followers</code>." },
+    /*7*/ { hop: "redis", text: "<code>ZADD tl:bob 1790 1790</code>, then trim to 800. Same for the other 99 followers. Then commit offset 9001.", set: { [R + " › tl:bob"]: "1790, 1788, 1771, …", [K + " › fan-out offset"]: "9001 ✓" } },
+    /*8*/ { hop: "reader", text: "A minute later Bob opens the app: <code>GET /timeline</code>.", set: { [BP + " › feed"]: "⏳ loading" } },
+    /*9*/ { hop: "tl", text: "Timeline Svc: <code>ZREVRANGE tl:bob 0 19</code> → 20 IDs, newest first, in ~1ms." },
+    /*10*/{ hop: "db", text: "Bob also follows <b>@virat</b> (60M followers, never pushed). Pull his latest from <code>tweets_by_user</code> (a hot, cached partition)." },
+    /*11*/{ hop: "tl", text: "Merge both lists, sort by ID, keep the top 20. Priya's 1790 is on top, Virat's 1785 just below." },
+    /*12*/{ hop: "card", text: "<code>MGET</code> 20 cards: 19 hits, 1790 is new so it's a miss → read Cassandra, fill <code>card:1790</code>.", set: { [R + " › card:1790"]: "{priya, Chai > coffee}" } },
+    /*13*/{ hop: "reader", text: "Bob sees <b>Priya: Chai > coffee</b> at the top. The next page asks for \"older than 1771\".", set: { [BP + " › feed"]: "Priya's tweet on top · cursor 1771" } },
+  ],
+  failures: [
+    { id: "ratelimit", hop: "gw", title: "Rate-limited", at: 1, resume: 2, steps: [
+      { hop: "gw", kind: "bad", text: "Priya's app is stuck in a retry loop. <b>429 + Retry-After: 5s</b>. Nothing was written." },
+      { hop: "app", kind: "retry", text: "The app waits 5s and retries with the <b>same r_55</b>. Safe: nothing happened yet." },
+      { hop: "gw", kind: "fix", text: "Under the limit now. Forward ↓" },
+    ]},
+    { id: "double", hop: "app", title: "Double tap on Tweet", at: 4, resume: 4, steps: [
+      { hop: "app", kind: "bad", text: "Priya taps twice. A second POST with the <b>same r_55</b> arrives." },
+      { hop: "db", kind: "fix", text: "<code>INSERT INTO post_dedup … IF NOT EXISTS</code> fails: <code>priya:r_55</code> already maps to 1790. Return 1790. <b>No second tweet.</b>" },
+      { hop: "tweet", kind: "info", text: "The first request carries on ↓" },
+    ]},
+    { id: "crash", hop: "tweet", title: "Tweet Svc crashes before publish", at: 4, resume: 4, steps: [
+      { hop: "tweet", kind: "bad", text: "The pod dies <b>after</b> saving 1790 but <b>before</b> publishing to Kafka. Saved, but nobody will fan it out.", set: { "down:tweet": true } },
+      { hop: "app", kind: "retry", text: "Priya's app times out and retries with the <b>same r_55</b>. The load balancer sends it to a healthy pod.", set: { "down:tweet": false } },
+      { hop: "db", kind: "fix", text: "<code>post_dedup</code> says r_55 → 1790 already. Don't insert again; <b>re-publish the event</b> for 1790. A duplicate event is harmless (Race 2)." },
+    ]},
+    { id: "dbnode", hop: "db", title: "A Cassandra node dies", at: 3, resume: 4, steps: [
+      { hop: "db", kind: "bad", text: "One of the 3 replicas for this key is down mid-write.", set: { "down:db": true } },
+      { hop: "db", kind: "fix", text: "QUORUM needs 2 of 3. The other two ack → write succeeds. A <b>hint</b> is stored for the dead node.", set: { [C + " › tweets"]: "1790 · Chai > coffee" } },
+      { hop: "db", kind: "info", text: "The node returns, gets the hint replayed, and catches up. Nobody noticed.", set: { "down:db": false } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka broker down", at: 4, resume: 5, steps: [
+      { hop: "kafka", kind: "bad", text: "The partition leader is down. Publish fails. The tweet is saved but not announced.", set: { "down:kafka": true } },
+      { hop: "tweet", kind: "retry", text: "Retry publish at 200ms → 400ms → 800ms with jitter, while Kafka elects a new leader." },
+      { hop: "kafka", kind: "fix", text: "New leader up in ~2s. Publish succeeds. (Still failing after ~5s? Return 503; the app retries with r_55, which lands in the crash fix.)", set: { "down:kafka": false, [K + " › TweetPosted"]: "1790 @ offset 9001" } },
+    ]},
+    { id: "worker", hop: "fan", title: "Fan-out worker dies mid-job", at: 7, resume: 8, steps: [
+      { hop: "fan", kind: "bad", text: "The worker dies after writing 40 of 100 timelines (Bob's included). <b>Offset 9001 was never committed.</b>", set: { "down:fan": true, [R + " › tl:bob"]: "1790, 1788, 1771, …" } },
+      { hop: "kafka", kind: "retry", text: "Another worker in the group takes the partition and <b>replays from 9000</b>: all 100 followers again.", set: { "down:fan": false } },
+      { hop: "redis", kind: "fix", text: "<code>ZADD tl:bob 1790</code> again is a no-op: same member, same score. <b>Bob still has 1790 once.</b> Commit 9001.", set: { [K + " › fan-out offset"]: "9001 ✓" } },
+    ]},
+    { id: "celeb", hop: "fan", title: "Priya goes viral (celebrity)", at: 6, resume: 8, steps: [
+      { hop: "fan", kind: "bad", text: "Priya's tweet blows up; she now has <b>2M followers</b>. Push would mean 2M writes per tweet, mostly to people who won't open the app." },
+      { hop: "fan", kind: "fix", text: "Worker reads <code>users.follower_count</code> ≥ 10K → <b>skip push</b>. Commit the offset. Done in 1ms.", set: { [K + " › fan-out offset"]: "9001 ✓" } },
+      { hop: "tl", kind: "info", text: "Bob's <code>tl:bob</code> never gets 1790. Instead, at read time he pulls Priya's latest, like Virat's. Flow continues ↓" },
+    ]},
+    { id: "redislost", hop: "redis", title: "Timeline cache lost", at: 9, resume: 10, steps: [
+      { hop: "redis", kind: "bad", text: "The Redis shard holding <code>tl:bob</code> failed over and came back empty.", set: { "down:redis": true, [R + " › tl:bob"]: "(lost)" } },
+      { hop: "db", kind: "retry", text: "Fall back to <b>pull</b>: read Bob's <code>follows</code> (300 people), then the latest 20 from each in <code>tweets_by_user</code>, in parallel." },
+      { hop: "redis", kind: "fix", text: "Merge, keep the newest 800, write <code>tl:bob</code> back. This open took ~300ms instead of 50ms. <b>No tweet was lost.</b>", set: { "down:redis": false, [R + " › tl:bob"]: "rebuilt: 1790, 1788, …" } },
+    ]},
+    { id: "tldown", hop: "tl", title: "Timeline Svc pod dies", at: 9, resume: 9, steps: [
+      { hop: "tl", kind: "bad", text: "The pod serving Bob's request crashes halfway.", set: { "down:tl": true } },
+      { hop: "gw", kind: "retry", text: "The gateway retries on another pod. A <b>GET changes nothing</b>, so retrying is always safe." },
+      { hop: "tl", kind: "fix", text: "A healthy pod picks it up. Bob saw a slightly slower load.", set: { "down:tl": false } },
+    ]},
+    { id: "celebslow", hop: "db", title: "Celebrity pull is slow", at: 10, resume: 11, steps: [
+      { hop: "db", kind: "bad", text: "Virat's partition is overloaded (he just tweeted and millions are pulling). The read misses its <b>50ms budget</b>.", set: { "down:db": true } },
+      { hop: "tl", kind: "fix", text: "Don't wait: build the page <b>without</b> Virat. The feed is still fast; his tweet shows on the next refresh.", set: { "down:db": false } },
+      { hop: "tl", kind: "info", text: "Long-term fix: each celebrity's latest 50 IDs get their own small Redis key, so millions of readers hit RAM, not one partition." },
+    ]},
+    { id: "carddown", hop: "card", title: "Card cache down", at: 12, resume: 13, steps: [
+      { hop: "card", kind: "bad", text: "The card cache node is down. <code>MGET</code> errors for all 20 IDs.", set: { "down:card": true } },
+      { hop: "db", kind: "retry", text: "Batch-read the 20 tweets from Cassandra in parallel (20 partitions)." },
+      { hop: "card", kind: "fix", text: "Node back; cards refilled on the way out. Page took ~80ms more. Same content.", set: { "down:card": false, [R + " › card:1790"]: "{priya, Chai > coffee}" } },
+    ]},
+    { id: "offset", hop: "reader", title: "Page 2 shows repeats", at: 13, steps: [
+      { hop: "reader", kind: "bad", text: "Bob scrolls. Old app asks for page 2 by <b>offset (skip 20)</b>. 3 new tweets arrived meanwhile, so the list shifted: he sees 3 repeats." },
+      { hop: "tl", kind: "fix", text: "Page by <b>cursor</b>: <code>ZREVRANGEBYSCORE tl:bob (1771 -inf LIMIT 0 20</code>, \"older than 1771\". New tweets can't shift it." },
+      { hop: "reader", kind: "fix", text: "Page 2 continues exactly where page 1 ended. New tweets show as \"3 new tweets ↑\".", set: { [BP + " › feed"]: "page 2 · cursor 1702" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Priya's tweet goes viral: <b>thousands of likes a second</b>. Two likes (Bob and Meera) land at the same instant. The count should go from 1,000 to <b>1,002</b>.",
+  lanes: { a: "❤️ Bob likes 1790", b: "❤️ Meera likes 1790" },
+  row: "like count · tweet 1790", initial: { count: "1,000", lock: null },
+  strategies: [
+    { name: "Read → +1 → write", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET count</code> → 1,000" },
+      { lane: "b", text: "<code>GET count</code> → 1,000" },
+      { lane: "a", text: "<code>SET count 1001</code>", set: { count: "1,001" } },
+      { lane: "b", kind: "bad", text: "<code>SET count 1001</code> <b>(stale!)</b>", set: { count: "1,001" } },
+    ], verdict: "💥 <b>Lost update</b>: two likes, +1. At viral speed you lose thousands. Read-then-write always has this gap." },
+    { name: "SQL UPDATE count = count + 1", tag: "good", steps: [
+      { lane: "a", text: "<code>UPDATE … SET count = count + 1</code> → row locked", set: { count: "1,001", lock: "Bob" } },
+      { lane: "b", kind: "retry", text: "Same UPDATE → ⏳ waits for the lock" },
+      { lane: "a", kind: "ok", text: "COMMIT → lock released", set: { lock: null } },
+      { lane: "b", kind: "ok", text: "Gets the lock, +1", set: { count: "1,002" } },
+    ], verdict: "✅ Correct. But every like queues on <b>one row lock</b>. 10K likes/s on one row = a long queue and timeouts." },
+    { name: "Redis INCR", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>INCR like:1790</code> → 1,001", set: { count: "1,001" } },
+      { lane: "b", kind: "ok", text: "<code>INCR like:1790</code> → 1,002", set: { count: "1,002" } },
+    ], verdict: "✅ Atomic and in memory: ~100K ops/s on one key. Fine for most tweets. A mega-viral one still pins <b>one Redis core</b>." },
+    { name: "Sharded INCR + batch flush", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>INCR like:1790#3</code> (random shard of 16)", set: { count: "Σ shards = 1,001" } },
+      { lane: "b", kind: "ok", text: "<code>INCR like:1790#11</code> (different shard, no contention)", set: { count: "Σ shards = 1,002" } },
+      { lane: "a", text: "Every 5s a flusher sums the 16 shards and writes the total to Cassandra" },
+    ], verdict: "🏆 Load spreads over 16 keys on different nodes. Display = sum, shown as \"1K\". <b>Approximate by design</b>, which the requirements allowed." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "A fan-out worker died before committing its offset. A second worker <b>replays</b> event 1790 while a slow first attempt is still writing. Both write 1790 into <code>tl:bob</code>.",
+  lanes: { a: "🔧 Worker 1 (slow)", b: "🔧 Worker 2 (replay)" },
+  row: "tl:bob", initial: { top: "1788, 1771", "copies of 1790": "0" },
+  strategies: [
+    { name: "LPUSH to a list", tag: "bad", steps: [
+      { lane: "a", text: "<code>LPUSH tl:bob 1790</code>", set: { top: "1790, 1788", "copies of 1790": "1" } },
+      { lane: "b", kind: "bad", text: "<code>LPUSH tl:bob 1790</code>", set: { top: "1790, 1790, 1788", "copies of 1790": "2 😱" } },
+    ], verdict: "💥 Bob sees Priya's tweet <b>twice</b>. Lists don't know about duplicates, and replays are normal in Kafka." },
+    { name: "Check, then push", tag: "bad", steps: [
+      { lane: "a", text: "<code>LPOS tl:bob 1790</code> → not there" },
+      { lane: "b", text: "<code>LPOS tl:bob 1790</code> → not there" },
+      { lane: "a", text: "<code>LPUSH</code>", set: { top: "1790, 1788", "copies of 1790": "1" } },
+      { lane: "b", kind: "bad", text: "<code>LPUSH</code>", set: { top: "1790, 1790, 1788", "copies of 1790": "2 😱" } },
+    ], verdict: "💥 Same bug, more code. <b>Check-then-act</b> has a gap between the two commands." },
+    { name: "Lua script (check + push)", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "Script: <code>LPOS</code> then <code>LPUSH</code>, atomic on Redis", set: { top: "1790, 1788", "copies of 1790": "1" } },
+      { lane: "b", kind: "ok", text: "Script runs after: finds 1790 → skip" },
+    ], verdict: "✅ Correct: Redis runs scripts one at a time. But it scans up to 800 items per write, ×230K writes/s." },
+    { name: "Sorted set: ZADD score = id", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>ZADD tl:bob 1790 1790</code> → added", set: { top: "1790, 1788", "copies of 1790": "1" } },
+      { lane: "b", kind: "ok", text: "<code>ZADD tl:bob 1790 1790</code> → 0 added (already there)" },
+    ], verdict: "🏆 The write is <b>idempotent by nature</b>: a set can't hold one member twice, and the score keeps it in time order. Replays become free. Trim with <code>ZREMRANGEBYRANK</code>." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🔀 Fan-out strategy", bad: "Pure push. One celebrity tweet = <b>100M writes</b>; workers fall minutes behind for everyone.", good: "Pure pull. Posting is cheap, but every open = 300 lookups + sort, ×175K/s. The read path melts.", great: "<b>Hybrid</b>: push under 10K followers, pull-merge celebrities at read time. The threshold is an economic choice, not a technical one." },
+  { name: "❤️ Like counts", bad: "One DB row per tweet, <code>count = count + 1</code>. A viral tweet = one hot row lock.", good: "Redis <code>INCR</code>. Fast and atomic, but one key on one core.", great: "<b>Sharded counters</b> + batch flush every few seconds. Show \"1.2M\"; nobody needs it exact." },
+  { name: "😴 Inactive users", bad: "Push to everyone. Most pushes go to people who won't open the app this month.", good: "Push to everyone, evict cold timelines from Redis later. Saves RAM, not work.", great: "<b>Skip push</b> for users inactive 30+ days. When they return, build their feed once by pull." },
+  { name: "➕ Follow someone new", bad: "Wait for their next tweet. Bob's feed looks empty for that person.", good: "Copy their recent tweets into Bob's timeline synchronously. Slows the follow button.", great: "A background job backfills; until it finishes, the read path <b>merges them live</b>, same trick as celebrities." },
+  { name: "📄 Pagination", bad: "<code>?page=2</code> (offset). New tweets shift the list: repeats and gaps.", good: "Timestamp cursor. Breaks when two tweets share a millisecond or clocks drift.", great: "<b>Snowflake ID cursor</b>: \"older than 1771\". Unique, time-ordered, stable." },
+]);
+</script>
+</body>
+</html>

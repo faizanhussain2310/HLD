@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "d29eff01-d259-4a8c-9a16-e8d437bb350b",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-instagram-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/instagram.html",
+  "specification": {
+    "sha256": "4ea14a0f3346ce782eeb32ecdbdf600fe270756b2f73c04f04121a8a62db396a",
+    "bytes": 6284
+  },
+  "artifact": {
+    "sha256": "7863766d50b8454364e9a122f640552c908ee74408d77cde47206e9ff89cc707",
+    "bytes": 832901
+  }
+}

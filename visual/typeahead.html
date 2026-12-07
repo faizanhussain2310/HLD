@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Typeahead · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🔎 Typeahead</div>
+  <a class="notes" href="typeahead-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Riya types "pan".<br>Paneer tikka shows up before "e".</h1>
+  <p>Finding the top 10 is easy. The interview is about doing it <b>inside the 200ms gap between keystrokes</b>, at 200K requests a second, while what people type keeps changing.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>precompute vs compute at query time</b></span><span class="pill">🧭 pairs with: distributed-cache · twitter</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Finish the user's thought before they finish typing."</i> Then ask the questions below.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🔤">Prefix in, top 10 completions out, ranked</li><li data-i="🍛">One domain corpus (Zomato dishes, PhonePe merchants)</li><li data-i="📈">Trending boost (breaking news shows up fast)</li><li data-i="🚫">Block offensive or spammy completions</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡"><b>p99 &lt; 50–100ms</b> including network</li><li data-i="🟢"><b>Available over correct</b>: a 30s-old list is invisible</li><li data-i="📊">Read:write about 100:1, heavily skewed (Zipf)</li><li data-i="🪶">Fail open: search works without suggestions</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="✏️">Spell correction (a separate small service)</li><li data-i="👤">Deep personalization (a merge at read time, later)</li><li data-i="🌍">Whole-web corpus</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">How big is the corpus?</div><div class="b">About 100M distinct past queries with counts. Product scale, not Google scale.</div></div></div>
+    <div class="flip"><div><div class="f">How fresh must suggestions be?</div><div class="b">Base list daily. Trending terms within about an hour. Never per keystroke.</div></div></div>
+    <div class="flip"><div><div class="f">Personalized?</div><div class="b">v1 is global. "Your recent searches" is a small merge on top, not a second index.</div></div></div>
+    <div class="flip"><div><div class="f">Is it on the critical path?</div><div class="b"><b>No.</b> If suggestions die, the search box still works. That decides every failure answer.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: multiply by the keystrokes</h2>
+  <p class="sub">Drag the sliders. The corpus is small. The request rate is the problem.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    <b>One search is about 6 requests</b>, one per keystroke. That turns a calm 12K QPS search problem into a <b>200K QPS peak</b> suggestion problem. Zipf saves you: a tiny head of prefixes carries most traffic, so caches hit 95%+.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">The hot path never touches a database. It reads RAM and Redis. Disks only hold the raw query log and the counts that build tomorrow's trie. So: one log, one counts table, one in-memory structure, two Redis keys.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/typeahead.html" title="typeahead architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/typeahead.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one keystroke, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The coloured line is the path taken so far. The cards below show <b>what's in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: readers vs the rebuild, counters vs counters</h2>
+  <p class="sub">The flow above is one request. Real life is 200K at once. Step through tick by tick and watch the shared thing in the middle.</p>
+  <span class="k">Race 1: a reader walks the trie while the new snapshot lands</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: two stream workers count the same trending query</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>⏱</span><b>200ms between keystrokes</b> is the whole budget. Everything exists to fit in it.</div>
+    <div><span>🌳</span><b>Top 10 stored at each trie node</b>: a lookup is a walk of a few pointers, zero sorting.</div>
+    <div><span>📉</span><b>Zipf</b>: short prefixes at the CDN, the middle in Redis, only the cold tail walks the trie.</div>
+    <div><span>⌨️</span><b>Client discipline</b>: 100ms debounce, cancel in-flight, local cache. 2–3× fewer requests for free.</div>
+    <div><span>🔄</span><b>Daily snapshot + 1h stream</b>: cheapness in the snapshot, freshness in the cache. Swap by pointer.</div>
+    <div><span>🪶</span><b>Fail open</b>: suggestions are an accelerant, not a dependency. Count distinct users to beat spam.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"The 200ms typing gap is the budget. I precompute the top 10 at every trie node, so a query is a pointer walk. Zipf means short prefixes live at the edge and in Redis, and only the tail touches the trie. A daily batch builds a new snapshot that pods swap in by pointer; a 1-hour stream adds trending on top. It fails open. And I'd pick trie vs plain prefix-KV by corpus size; at Zomato scale, KV is enough."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "dau", label: "Daily active users", min: 10e6, max: 500e6, step: 10e6, value: 100e6, fmt },
+    { id: "per", label: "Searches per user / day", min: 1, max: 30, step: 1, value: 10 },
+    { id: "keys", label: "Keystrokes per search", min: 2, max: 12, step: 1, value: 6 },
+    { id: "deb", label: "Requests saved by debounce", min: 0, max: 70, step: 5, value: 50, fmt: x => x + "%" },
+    { id: "peak", label: "Peak multiplier (dinner time, IPL)", min: 2, max: 10, step: 1, value: 3, fmt: x => x + "×" },
+    { id: "hit", label: "Cache hit rate (CDN + Redis)", min: 50, max: 99, step: 1, value: 95, fmt: x => x + "%" },
+  ],
+  compute: v => {
+    const searches = v.dau * v.per, reqs = searches * v.keys * (1 - v.deb / 100), avg = reqs / 86400, peak = avg * v.peak, miss = peak * (1 - v.hit / 100);
+    return [
+      { v: fmt(searches), l: "searches / day", h: "what people think the load is" },
+      { v: fmt(reqs), l: "suggest requests / day", h: "× keystrokes, minus debounce" },
+      { v: fmt(avg), l: "avg QPS" },
+      { v: fmt(peak), l: "peak QPS", h: peak > 100000 ? "🔥 no DB survives this per keystroke → RAM + cache" : "one Redis cluster is fine", pct: peak / 3000, hot: peak > 100000 },
+      { v: fmt(miss) + "/s", l: "misses reaching the trie", h: miss > 20000 ? "🔥 cache too cold, the trie pods take the hit" : "cheap: RAM pointer walks", pct: miss / 300, hot: miss > 20000 },
+      { v: "~10s of GB", l: "naive trie, 100M queries", h: "keep only top 10 per node to shrink it" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "In-memory trie", verdict: "yes", tag: "PICK", why: "Lives in each Suggest pod's RAM. Every node stores its <b>precomputed top 10</b>, so a lookup is a few pointer hops. Read-only, so no locks. Rebuilt offline." },
+    { name: "Redis", verdict: "side", tag: "CACHE", why: "<code>suggest:{prefix}</code> caches answers (TTL 60s) and <code>trend:{prefix}</code> holds the 1-hour trending boost. Like GoRedis: losing it costs speed, never correctness." },
+    { name: "Kafka", verdict: "side", tag: "QUERY LOG", why: "Every completed search becomes an event. Feeds both the 1h stream counter and the daily batch. Keeps 7 days for replay." },
+    { name: "Object store / warehouse", verdict: "side", tag: "OFFLINE", why: "Raw logs and daily counts (S3 + Spark, or BigQuery). Also stores each built trie snapshot so new pods can load it." },
+    { name: "Elasticsearch", verdict: "side", tag: "SMALL SCALE", why: "Prefix queries are fine at ~10K QPS. At 200K QPS with p99 &lt; 50ms, a precomputed RAM structure wins. Say the QPS where it stops being enough." },
+    { name: "Postgres <code>LIKE 'pan%'</code>", verdict: "no", tag: "NO", why: "Scans and sorts per keystroke. Even with an index, ranking top 10 by count at 200K QPS melts it." },
+  ],
+  tables: [
+    { name: "query_log", store: "Kafka", short: "raw signal", purpose: "One event per completed search (not per keystroke). This is what people actually wanted.",
+      cols: [["event_id", "UUID", "for dedup in consumers", "PK"], ["query", "TEXT", "normalized: lowercase, trimmed"], ["user_id", "BIGINT", "hashed, for distinct-user counts"], ["city", "TEXT", "optional context"], ["ts", "TIMESTAMP", ""]],
+      rows: [["event_id", "query", "user", "ts"], ["e91a", "paneer tikka", "u_77", "20:01:04"], ["e91b", "pani puri", "u_12", "20:01:05"]],
+      note: "Partition key = <code>query</code>, so one worker owns each query's count (see Race 2). Retention 7 days." },
+    { name: "query_stats", store: "Warehouse", short: "daily counts", purpose: "Built nightly from the log. The score that ranks completions.",
+      cols: [["query", "TEXT", "", "PK"], ["count_30d", "BIGINT", "decayed frequency"], ["distinct_users_30d", "BIGINT", "spam can't fake this cheaply"], ["score", "FLOAT", "freq × recency × quality"], ["blocked", "BOOL", "from blocklist + review queue"]],
+      rows: [["query", "count_30d", "users", "score"], ["paneer tikka", "9.1M", "4.2M", "0.97"], ["pani puri", "6.0M", "3.1M", "0.88"]],
+      note: "Drop queries seen by fewer than ~50 distinct users. That cuts the long tail and most spam." },
+    { name: "trie node", store: "RAM", short: "the hot path", purpose: "Not a table: a struct in each pod. Children pointers plus the <b>answer already sorted</b>.",
+      cols: [["children", "map[char]*node", ""], ["top10", "[]queryID", "precomputed, sorted by score"], ["is_word", "BOOL", ""]],
+      rows: [["prefix", "top10 (first 3)"], ["p", "pizza, paneer tikka, pani puri"], ["pan", "paneer tikka, pani puri, pancakes"]],
+      note: "Store query IDs, not strings, in top10. Snapshot is immutable; a new one is built nightly and swapped in by pointer." },
+    { name: "suggest:{prefix}", store: "Redis", short: "answer cache", purpose: "The finished, merged top 10 for a prefix. Hit = no trie walk at all.",
+      cols: [["key", "suggest:pan", ""], ["value", "JSON top 10", ""], ["TTL", "60s", "stale for a minute is invisible"]],
+      note: "Short prefixes (1–2 chars) are also cached at the <b>CDN</b> as static responses." },
+    { name: "trend:{prefix}", store: "Redis", short: "1h boost", purpose: "Queries spiking in the last hour, written by the stream job, blended over the daily base.",
+      cols: [["key", "trend:pan", ""], ["value", "ZSET query → 1h count", ""], ["TTL", "1h sliding", "old trends decay out"]],
+      note: "Only hot prefixes get a trend key. Writing it also deletes <code>suggest:{prefix}</code> so the next read blends fresh." },
+  ],
+});
+
+/* ───── journey ───── */
+const A = "📱 Riya's app", C = "🌍 CDN edge", R = "⚡ Redis", T = "🌳 Trie (pod RAM)", K = "📮 Kafka", S = "🗄️ Warehouse";
+SD.journey(document.getElementById("journey"), {
+  key: "typeahead",
+  hops: [
+    { id: "app", icon: "📱", name: "Riya's app", sub: "debounce · cache", type: "client", about: {
+        what: "The search box. It <b>waits 100ms after the last key</b> before asking, cancels older requests still in flight, and remembers answers per prefix.",
+        why: "Three free wins that cut server load 2–3×. Without them, every key fires a request and slow answers arrive out of order.",
+        fails: "Network drops: retry once (it's a read), else show nothing. The search button still works.",
+        analogy: "A waiter who lets you finish your sentence before walking to the kitchen." } },
+    { id: "cdn", icon: "🌍", name: "CDN edge", sub: "short prefixes", type: "cache", about: {
+        what: "Edge servers near the user. They cache answers for <b>short, popular prefixes</b> like \"p\" and \"pa\" for 30s.",
+        why: "Zipf: a few short prefixes are most of the traffic. Answering them 20ms from Riya's phone saves the whole backend.",
+        fails: "A PoP dies: anycast routes Riya to the next PoP or straight to origin. Slower, still correct.",
+        analogy: "A newspaper stand at the station: the popular papers, right where people walk past." } },
+    { id: "svc", icon: "⚙️", name: "Suggest Svc", sub: "stateless pods", type: "service", about: {
+        what: "Stateless pods. Each holds the <b>whole trie snapshot in RAM</b>. Checks Redis, else walks the trie, merges trending, returns 10.",
+        why: "No state means scaling is just adding pods. RAM means a miss still costs about 1ms.",
+        fails: "A pod dies: the load balancer drops it in seconds. All pods die: <b>fail open</b>, the box shows no suggestions.",
+        analogy: "Identical librarians, each with the same printed index in their pocket." } },
+    { id: "redis", icon: "⚡", name: "Redis", sub: "answer cache", type: "cache", about: {
+        what: "Holds <code>suggest:{prefix}</code> (finished top 10, TTL 60s) and <code>trend:{prefix}</code> (1h boost).",
+        why: "Catches the middle of the Zipf curve that the CDN doesn't. Also where freshness lives, because it's cheap to rewrite.",
+        fails: "Skip it. The trie in pod RAM answers everything, just without the cache. Slower by a millisecond, never wrong.",
+        analogy: "A sticky note of answers you gave recently, so you don't look them up again." } },
+    { id: "trie", icon: "🌳", name: "Trie walk", sub: "top 10 per node", type: "special", about: {
+        what: "Walk one node per character: p → a → n. The node for \"pan\" <b>already holds its top 10</b>. Read it. Done.",
+        why: "Sorting a subtree per keystroke costs time we don't have. We move that work to the nightly build, where there's no deadline.",
+        fails: "A new pod has an empty trie: a readiness check keeps traffic away until the snapshot is loaded.",
+        analogy: "A dictionary with the 10 most-used words printed at the top of every page." } },
+    { id: "kafka", icon: "📮", name: "Kafka", sub: "query log", type: "queue", about: {
+        what: "When Riya actually searches, one event goes to the <code>query_log</code> topic, keyed by query.",
+        why: "Two readers need the same signal: the fast trending stream and the slow nightly batch. Kafka keeps 7 days to replay.",
+        fails: "Logging is fire-and-forget. If Kafka is down, the app buffers events and retries. Riya's search never waits.",
+        analogy: "A tally book at the counter: write down what each customer asked for." } },
+    { id: "stream", icon: "🔧", name: "Stream job", sub: "1h trending", type: "workers", about: {
+        what: "Counts queries in a sliding 1-hour window. When something spikes, it writes <code>trend:{prefix}</code> to Redis.",
+        why: "Breaking news can't wait for tonight's rebuild. A thin fast layer on top of a stable base.",
+        fails: "Crashes: restarts from its last Kafka offset and catches up. Meanwhile the base list still works, just not trending.",
+        analogy: "A shop assistant shouting \"everyone's asking for umbrellas today!\"" } },
+    { id: "batch", icon: "📅", name: "Nightly build", sub: "new snapshot", type: "workers", about: {
+        what: "Reads 30 days of counts, scores each query, drops blocked and spammy ones, <b>builds trie v42</b>, checks it, ships it.",
+        why: "All the heavy work (sorting, filtering) happens here, off the hot path. Pods swap to v42 by moving one pointer.",
+        fails: "A broken build fails its checks (size drop, canary pod) and is rejected. Yesterday's v41 keeps serving.",
+        analogy: "Printing tomorrow's newspaper overnight. If the print run is bad, you sell yesterday's again." } },
+    { id: "wh", icon: "🗄️", name: "Warehouse", sub: "raw logs + counts", type: "db", about: {
+        what: "Object store + warehouse. Raw query logs land here from Kafka, and <code>query_stats</code> is built from them.",
+        why: "Cheap, durable and big. It's only read by the nightly build, so slow is fine.",
+        fails: "Writes fail: the sink retries and Kafka holds 7 days, so nothing is lost. Tonight's build waits for it.",
+        analogy: "The archive room. Nobody's in a hurry there." } },
+  ],
+  initial: {
+    [A + " › search box"]: "empty",
+    [A + " › local cache"]: "empty",
+    [C + " › q=p, q=pa"]: "cached 30s",
+    [R + " › suggest:pan"]: "expired",
+    [R + " › trend:pan"]: "none",
+    [T + " › snapshot"]: "v41 (built last night)",
+    [K + " › query_log"]: "quiet",
+    [S + " › paneer tikka"]: "9.1M searches (30d)",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Riya types <b>p</b>, <b>a</b>, <b>n</b> within 100ms. The debounce timer resets on each key, so <b>no request yet</b>.", set: { [A + " › search box"]: "pan (typing)" } },
+    /*1*/ { hop: "app", text: "100ms of quiet. The app sends <code>GET /suggest?q=pan</code>. One request instead of three.", set: { [A + " › search box"]: "pan ⏳" } },
+    /*2*/ { hop: "cdn", text: "The edge only caches 1–2 char prefixes. \"pan\" misses → forward to origin." },
+    /*3*/ { hop: "svc", text: "The load balancer picks any Suggest pod. They're all identical." },
+    /*4*/ { hop: "redis", text: "<code>GET suggest:pan</code> → miss (its 60s TTL just ran out)." },
+    /*5*/ { hop: "trie", text: "Walk p → a → n: three pointer hops in RAM. The \"pan\" node <b>already holds its top 10</b>. About 1ms." },
+    /*6*/ { hop: "redis", text: "Merge any <code>trend:pan</code> boost (none now), then <code>SET suggest:pan … EX 60</code>.", set: { [R + " › suggest:pan"]: "top 10 · TTL 60s" } },
+    /*7*/ { hop: "app", text: "Riya sees <b>paneer tikka, pani puri, pancakes…</b> about 40ms after the request. The app caches it for backspace.", set: { [A + " › search box"]: "pan ▾ 10 suggestions", [A + " › local cache"]: "pan → top 10" } },
+    /*8*/ { hop: "app", text: "She taps <b>paneer tikka</b> and the real search runs. A log event fires in the background.", set: { [A + " › search box"]: "paneer tikka ✓" } },
+    /*9*/ { hop: "kafka", text: "Event <code>{query: paneer tikka}</code> lands in <code>query_log</code>, partition chosen by the query.", set: { [K + " › query_log"]: "+1 paneer tikka" } },
+    /*10*/{ hop: "stream", text: "The stream job adds it to the 1h window. Normal volume, not a spike, so no trend key." },
+    /*11*/{ hop: "wh", text: "The sink copies the log into the warehouse. Tonight's counts include it.", set: { [S + " › paneer tikka"]: "9.1M + today's" } },
+    /*12*/{ hop: "batch", text: "At 2am the build scores 100M queries, drops blocked ones, builds <b>v42</b> and checks it.", set: { [T + " › snapshot"]: "v41 live · v42 ready" } },
+    /*13*/{ hop: "trie", text: "Each pod loads v42 next to v41, then <b>swaps one pointer</b>. Readers never wait. v41 is freed.", set: { [T + " › snapshot"]: "v42 live" } },
+  ],
+  failures: [
+    { id: "fasttype", hop: "app", title: "Answers arrive out of order", at: 1, resume: 2, steps: [
+      { hop: "app", kind: "bad", text: "Without debounce, \"pa\" and \"pan\" both fire. The slow \"pa\" answer lands <b>after</b> \"pan\" and overwrites it. Riya sees the wrong list." },
+      { hop: "app", kind: "fix", text: "Debounce 100ms, <b>cancel the in-flight request</b> on each new key, and drop any answer whose prefix ≠ the box." },
+      { hop: "app", kind: "info", text: "Only \"pan\" goes out ↓" },
+    ]},
+    { id: "netdrop", hop: "app", title: "Network blip on 3G", at: 2, resume: 2, steps: [
+      { hop: "app", kind: "bad", text: "The request times out after 300ms. Riya is already typing the next letter." },
+      { hop: "app", kind: "retry", text: "Retry once. It's a read, so retrying is always safe." },
+      { hop: "app", kind: "fix", text: "If it fails again, show nothing. Suggestions are an extra; the search button still works. This time it goes through ↓" },
+    ]},
+    { id: "cdndown", hop: "cdn", title: "CDN PoP dies", at: 2, resume: 3, steps: [
+      { hop: "cdn", kind: "bad", text: "The Mumbai PoP is down.", set: { "down:cdn": true } },
+      { hop: "cdn", kind: "retry", text: "Anycast routes Riya to the Chennai PoP. It's a bit further away, about 20ms more." },
+      { hop: "cdn", kind: "fix", text: "Chennai forwards the miss to origin. Mumbai heals later and refills its cache.", set: { "down:cdn": false } },
+    ]},
+    { id: "poddown", hop: "svc", title: "Suggest pod crashes", at: 3, resume: 4, steps: [
+      { hop: "svc", kind: "bad", text: "The pod handling Riya's request crashes.", set: { "down:svc": true } },
+      { hop: "svc", kind: "retry", text: "The load balancer sees the dead connection and resends to another pod. It's a read, so that's safe." },
+      { hop: "svc", kind: "fix", text: "A healthy pod answers. The crashed one restarts and loads the snapshot.", set: { "down:svc": false } },
+    ]},
+    { id: "alldown", hop: "svc", title: "Whole Suggest service down", at: 3, steps: [
+      { hop: "svc", kind: "bad", text: "A bad deploy kills every pod. Requests return 503.", set: { "down:svc": true } },
+      { hop: "app", kind: "info", text: "<b>Fail open.</b> The app shows the local cache if it has \"pan\", else no dropdown. No error popup.", set: { [A + " › search box"]: "pan (no suggestions)" } },
+      { hop: "app", kind: "fix", text: "Riya presses Enter and searches \"pan\" anyway. Search is a separate service and still works.", set: { [A + " › search box"]: "pan → search results" } },
+      { hop: "svc", kind: "fix", text: "Rollback in minutes. The \"is it on the critical path?\" question is the one to ask yourself.", set: { "down:svc": false } },
+    ]},
+    { id: "redisdown", hop: "redis", title: "Redis dies", at: 4, resume: 7, steps: [
+      { hop: "redis", kind: "bad", text: "<code>GET suggest:pan</code> errors. Redis is failing over.", set: { "down:redis": true } },
+      { hop: "svc", kind: "info", text: "Don't fail. Redis is a speed layer; the <b>trie in RAM is the floor</b>." },
+      { hop: "trie", kind: "fix", text: "Walk p → a → n, read the top 10. Answer goes back. We skip the cache write." },
+      { hop: "redis", kind: "info", text: "The replica is promoted ~15s later. The cache refills on the next misses ↓", set: { "down:redis": false } },
+    ]},
+    { id: "coldpod", hop: "trie", title: "New pod has an empty trie", at: 5, resume: 6, steps: [
+      { hop: "trie", kind: "bad", text: "Autoscaling just added a pod. Its trie is empty; loading v41 from the object store takes about a minute.", set: { "down:trie": true } },
+      { hop: "svc", kind: "retry", text: "<b>Readiness check</b> says \"not ready\", so the load balancer sends Riya to a warm pod." },
+      { hop: "trie", kind: "fix", text: "The warm pod walks its trie. The new pod joins once loaded.", set: { "down:trie": false } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka down", at: 9, resume: 10, steps: [
+      { hop: "kafka", kind: "bad", text: "Kafka is down. The log event can't be written.", set: { "down:kafka": true } },
+      { hop: "app", kind: "info", text: "Riya already has her results. Logging is <b>fire-and-forget</b>, never on the hot path." },
+      { hop: "kafka", kind: "retry", text: "The logging client buffers events in memory and retries with backoff." },
+      { hop: "kafka", kind: "fix", text: "Kafka is back. The buffer drains. Losing a few events only nudges a count.", set: { "down:kafka": false, [K + " › query_log"]: "+1 paneer tikka" } },
+    ]},
+    { id: "trending", hop: "stream", title: "Breaking news spike", at: 10, resume: 11, steps: [
+      { hop: "stream", kind: "bad", text: "A video of a \"pani puri challenge\" goes viral. 1M searches in an hour. <b>v41 has no idea</b>; it's ranked 2nd." },
+      { hop: "stream", kind: "fix", text: "The 1h window sees the spike and writes <code>trend:pan</code>. It also deletes <code>suggest:pan</code>.", set: { [R + " › trend:pan"]: "pani puri ↑↑ (1h)", [R + " › suggest:pan"]: "invalidated" } },
+      { hop: "svc", kind: "info", text: "The next \"pan\" request misses, blends the boost, and <b>pani puri</b> is first. No rebuild needed. It decays out of the window later." },
+    ]},
+    { id: "streamdown", hop: "stream", title: "Stream job crashes", at: 10, resume: 11, steps: [
+      { hop: "stream", kind: "bad", text: "The stream job crashes. Trending stops updating.", set: { "down:stream": true } },
+      { hop: "svc", kind: "info", text: "Users don't notice. The daily base list still serves; it's just not trending-aware." },
+      { hop: "stream", kind: "retry", text: "It restarts from its <b>last committed Kafka offset</b> and replays." },
+      { hop: "stream", kind: "fix", text: "Caught up in a minute. Counts are correct because each query is owned by one partition.", set: { "down:stream": false } },
+    ]},
+    { id: "whdown", hop: "wh", title: "Warehouse write fails", at: 11, resume: 12, steps: [
+      { hop: "wh", kind: "bad", text: "The object store returns 503s. The sink can't write.", set: { "down:wh": true } },
+      { hop: "kafka", kind: "info", text: "Kafka keeps 7 days, so the events are safe." },
+      { hop: "wh", kind: "retry", text: "The sink retries with backoff from its last offset." },
+      { hop: "wh", kind: "fix", text: "Written. Tonight's build waits for the day's data to be complete.", set: { "down:wh": false, [S + " › paneer tikka"]: "9.1M + today's" } },
+    ]},
+    { id: "spam", hop: "batch", title: "Bots plant a bad suggestion", at: 12, resume: 13, steps: [
+      { hop: "batch", kind: "bad", text: "A bot farm searched <b>\"pan [rude word]\"</b> 2M times to plant it in everyone's dropdown." },
+      { hop: "batch", kind: "fix", text: "Rank by <b>distinct users</b>, not raw count: 2M searches from 300 accounts scores near zero. A blocklist and a human review queue catch the rest." },
+      { hop: "batch", kind: "info", text: "v42 is built clean.", set: { [T + " › snapshot"]: "v41 live · v42 ready" } },
+    ]},
+    { id: "badbuild", hop: "batch", title: "Broken snapshot build", at: 12, steps: [
+      { hop: "batch", kind: "bad", text: "A bug in the job drops half the queries. v42 is 50% smaller than v41.", set: { "down:batch": true } },
+      { hop: "batch", kind: "fix", text: "Checks before shipping: <b>size changed by more than 5%?</b> Reject. A canary pod also compares answers for the top prefixes." },
+      { hop: "trie", kind: "fix", text: "Pods never swap. <b>v41 keeps serving</b>; suggestions are one day older. Someone fixes the job.", set: { [T + " › snapshot"]: "v41 live · v42 rejected", "down:batch": false } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "A pod is serving \"pan\" lookups from <b>v41</b>. The nightly <b>v42</b> arrives, where pani puri now beats paneer tikka. A reader is mid-walk at that moment.",
+  lanes: { a: "🔎 Reader: lookup \"pan\"", b: "📦 Loader: install v42" },
+  row: "trie in pod RAM", initial: { live: "v41", "reader sees": "nothing yet", lock: null },
+  strategies: [
+    { name: "Update nodes in place", tag: "bad", steps: [
+      { lane: "a", text: "Walks p → a (v41 node)" },
+      { lane: "b", text: "Rewrites the \"pa\" subtree with v42 data", set: { live: "half v41, half v42" } },
+      { lane: "a", kind: "bad", text: "Reaches \"pan\": its top 10 is <b>half rewritten</b>", set: { "reader sees": "paneer tikka twice, no pani puri 😱" } },
+    ], verdict: "💥 <b>Torn read</b>: the reader saw a mix of two versions, even duplicates. Every in-place update is a race with 200K readers." },
+    { name: "Read/write lock", tag: "good", steps: [
+      { lane: "b", text: "Takes the write lock", set: { lock: "📦 loader" } },
+      { lane: "a", kind: "retry", text: "Reader blocked ⏳ (and so are 100K others)" },
+      { lane: "b", text: "Swaps in v42 (2s for a big trie)", set: { live: "v42" } },
+      { lane: "b", kind: "ok", text: "Releases the lock", set: { lock: null } },
+      { lane: "a", kind: "ok", text: "Reads a clean v42 answer", set: { "reader sees": "pani puri, paneer tikka…" } },
+    ], verdict: "✅ Correct, but every reader <b>stalls for the whole swap</b>. A 2s pause at 200K QPS blows p99 every night." },
+    { name: "Build aside, swap the pointer", tag: "great", steps: [
+      { lane: "b", text: "Builds v42 in <b>separate memory</b>. v41 untouched" },
+      { lane: "a", kind: "ok", text: "Grabs the current root pointer (v41) and walks it" },
+      { lane: "b", kind: "ok", text: "<b>Atomic pointer swap</b>: root → v42", set: { live: "v42" } },
+      { lane: "a", kind: "ok", text: "Finishes on v41. A clean, whole answer", set: { "reader sees": "v41 answer (complete)" } },
+      { lane: "b", kind: "ok", text: "Frees v41 once no reader holds it" },
+    ], verdict: "🏆 <b>Copy-on-swap.</b> Readers never lock and never see a mix. Each one gets a whole v41 or a whole v42. Cost: 2× RAM during the swap." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "A spike: <b>pani puri</b> is being searched 50K times a second. Two stream workers both get an event for it at the same instant and update the 1h count.",
+  lanes: { a: "🔧 Worker 1: +1 pani puri", b: "🔧 Worker 2: +1 pani puri" },
+  row: "trend count · pani puri", initial: { count: "100", "Redis writes/s": "0" },
+  strategies: [
+    { name: "GET, add 1, SET", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET</code> → 100" },
+      { lane: "b", text: "<code>GET</code> → 100" },
+      { lane: "a", text: "<code>SET 101</code>", set: { count: "101" } },
+      { lane: "b", kind: "bad", text: "<code>SET 101</code>", set: { count: "101 😱" } },
+    ], verdict: "💥 <b>Lost update</b>: two searches, one counted. At a spike, you undercount exactly what's trending." },
+    { name: "Redis INCR", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>ZINCRBY trend:pan 1 \"pani puri\"</code>", set: { count: "101", "Redis writes/s": "50K" } },
+      { lane: "b", kind: "ok", text: "<code>ZINCRBY …</code>", set: { count: "102" } },
+    ], verdict: "✅ Correct: Redis runs one command at a time. But <b>50K writes/s hit one key</b> on one shard. That's a hot key." },
+    { name: "Partition by query, batch locally", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Kafka key = query, so <b>all</b> pani puri events go to Worker 1. Counts in local memory", set: { count: "100 (+1 local)" } },
+      { lane: "b", kind: "ok", text: "Worker 2 never sees pani puri. It's counting other queries" },
+      { lane: "a", kind: "ok", text: "Every 5s: one <code>ZINCRBY … 250000</code>", set: { count: "250,100", "Redis writes/s": "0.2" } },
+    ], verdict: "🏆 <b>One owner per key</b>: no race at all, and 50K writes become 1 every 5s. On a crash, replay from the Kafka offset." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🌳 Lookup", bad: "Find the prefix node, then <b>walk and sort its whole subtree</b> every keystroke.", good: "Plain Redis key per prefix seen more than N times. Simple; enough at Zomato scale.", great: "<b>Top 10 precomputed at each trie node</b>. A query is a few pointer hops. State the corpus size where you'd switch from KV to trie." },
+  { name: "⌨️ Client", bad: "Fire a request on every keystroke and render whatever comes back.", good: "100ms debounce.", great: "Debounce + <b>cancel in-flight</b> + local cache per prefix (backspace is instant). 2–3× less load, free." },
+  { name: "🔄 Freshness", bad: "Update the live trie on every search. Locks everywhere.", good: "Rebuild daily. Cheap, but breaking news shows up tomorrow.", great: "<b>Daily snapshot + 1h stream overlay</b> in Redis. Freshness where users see it, cheapness where they don't." },
+  { name: "🏆 Ranking", bad: "Raw all-time count. Old hits never leave.", good: "Decayed 30-day count.", great: "<b>Frequency × recency × quality × context</b> (\"ph\" → physics in a school app, phone recharge on PhonePe). Base offline, small boosts online." },
+  { name: "🚫 Abuse", bad: "Show whatever is popular. Bots plant suggestions.", good: "A blocklist of bad words.", great: "Count <b>distinct users</b>, drop queries under ~50 users, blocklist + human review, and a retention policy for privacy." },
+  { name: "💾 Memory", bad: "A full char-by-char trie of every query ever: tens of GB per pod.", good: "Drop the long tail: prefixes nobody typed get no precomputed list.", great: "Store <b>only top 10 IDs</b> per node, compressed (succinct) tries. Name it, don't derive it." },
+]);
+</script>
+</body>
+</html>

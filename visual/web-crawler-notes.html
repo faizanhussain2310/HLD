@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design a Web Crawler — Visual System Design Walkthrough</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1c2333;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --amber: #d29922;
+    --purple: #bc8cff;
+    --pink: #f778ba;
+    --cyan: #39d2e0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .mono { font-family: "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 48px 0 24px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 2.3rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  h2 { font-size: 1.5rem; margin-bottom: 6px; }
+  h2 .phase { color: var(--blue); font-size: .8rem; font-family: monospace; display: block; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  h3 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--cyan); }
+  p { margin: 8px 0; max-width: 78ch; }
+  p.muted, li.muted, .muted { color: var(--muted); }
+  ul { padding-left: 20px; margin: 8px 0; }
+  li { margin: 5px 0; }
+  strong { color: #fff; }
+  .lead { font-size: 1.12rem; color: var(--muted); }
+
+  nav {
+    position: sticky; top: 0; z-index: 50; background: rgba(13,17,23,.92);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding: 8px 24px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: .78rem; font-family: monospace;
+    padding: 6px 12px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent;
+  }
+  nav a:hover { color: var(--text); background: var(--panel); }
+  nav a.active { color: var(--blue); border-color: var(--border); background: var(--panel); }
+
+  header { padding: 64px 0 36px; }
+  .hero-badges { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .badge {
+    font-size: .74rem; font-family: monospace; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel);
+  }
+  .badge b { color: var(--text); }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+  .panel.tip { border-left: 3px solid var(--green); }
+  .panel.warn { border-left: 3px solid var(--red); }
+  .panel.say { border-left: 3px solid var(--purple); background: linear-gradient(90deg, rgba(188,140,255,.06), var(--panel)); }
+  .panel .label { font-size: .7rem; font-family: monospace; text-transform: uppercase; letter-spacing: .12em; display: block; margin-bottom: 6px; }
+  .panel.tip .label { color: var(--green); }
+  .panel.warn .label { color: var(--red); }
+  .panel.say .label { color: var(--purple); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+
+  .stat { text-align: center; padding: 16px 8px; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; font-family: monospace; }
+  .stat .d { font-size: .78rem; color: var(--muted); }
+  .stat.c1 .n { color: var(--blue); } .stat.c2 .n { color: var(--green); }
+  .stat.c3 .n { color: var(--amber); } .stat.c4 .n { color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: .9rem; }
+  th { text-align: left; color: var(--blue); font-family: monospace; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; padding: 9px 12px; border-bottom: 2px solid var(--border); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td:first-child { color: #fff; font-weight: 600; }
+
+  /* ── architecture diagram ── */
+  .arch { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin: 16px 0; overflow-x: auto; }
+  .arch-lane { margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+  .arch-lane:last-child { margin-bottom: 0; }
+  .arch-row { display: flex; align-items: stretch; gap: 10px; justify-content: center; flex-wrap: nowrap; min-width: 780px; }
+  .node {
+    background: var(--panel2); border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; text-align: center; min-width: 148px; flex: 1; max-width: 190px;
+    transition: all .2s; position: relative;
+  }
+  .node:hover { transform: translateY(-2px); }
+  .node .icon { font-size: 1.5rem; display: block; }
+  .node .t { font-weight: 600; font-size: .86rem; margin-top: 4px; }
+  .node .s { font-size: .68rem; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tag {
+    display: inline-block; font-size: .6rem; font-family: monospace; font-weight: 700;
+    letter-spacing: .08em; padding: 2px 8px; border-radius: 4px; margin-top: 7px;
+  }
+  .node.client { border-color: #9aa4b2; }
+  .node.client .tag { background: rgba(154,164,178,.15); color: #b6c0cc; }
+  .node.service { border-color: var(--blue); }
+  .node.service .tag { background: rgba(88,166,255,.15); color: var(--blue); }
+  .node.queue { border-color: var(--purple); }
+  .node.queue .tag { background: rgba(188,140,255,.15); color: var(--purple); }
+  .node.cache { border-color: var(--green); }
+  .node.cache .tag { background: rgba(63,185,80,.15); color: var(--green); }
+  .node.db { border-color: var(--amber); }
+  .node.db .tag { background: rgba(210,153,34,.15); color: var(--amber); }
+  .node.worker { border-color: var(--cyan); }
+  .node.worker .tag { background: rgba(57,210,224,.15); color: var(--cyan); }
+  .arrow { color: var(--muted); font-size: 1.05rem; flex-shrink: 0; user-select: none; align-self: center; }
+  .arrow.down { text-align: center; font-size: 1.15rem; padding: 2px 0; min-width: 780px; }
+  .lane-tag {
+    font-size: .62rem; font-family: monospace; color: var(--muted); letter-spacing: .14em;
+    text-transform: uppercase; flex-shrink: 0; padding: 0 6px; white-space: nowrap;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 16px; font-size: .72rem; color: var(--muted); font-family: monospace; }
+  .legend span { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; }
+
+  /* ── simulator ── */
+  .sim { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin: 16px 0; }
+  .sim-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 16px; border-radius: 7px; cursor: pointer; font-size: .84rem; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .btn.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.primary:hover { background: #388bfd; color: #fff; }
+  .btn.danger { border-color: var(--red); color: var(--red); }
+  .btn.danger:hover { background: rgba(248,81,73,.12); }
+  .btn.reset { font-size: .75rem; padding: 6px 12px; color: var(--muted); }
+  .toggle-wrap { display: flex; align-items: center; gap: 8px; font-size: .78rem; font-family: monospace; color: var(--muted); }
+  .toggle { position: relative; width: 42px; height: 20px; background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; cursor: pointer; transition: background .2s; flex-shrink: 0; }
+  .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: all .2s; }
+  .toggle.on { background: rgba(248,81,73,.3); border-color: var(--red); }
+  .toggle.on::after { left: 24px; background: var(--red); }
+  .sim-stage { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-height: 300px; padding: 16px; position: relative; overflow: hidden; }
+
+  /* frontier sim */
+  .hosts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 800px) { .hosts { grid-template-columns: 1fr; } }
+  .host {
+    border: 1.5px solid var(--border); border-radius: 10px; padding: 12px; background: var(--panel2);
+    transition: border-color .3s, background .3s; position: relative;
+  }
+  .host.banned { border-color: var(--red); background: rgba(248,81,73,.07); }
+  .host .hname { font-family: monospace; font-size: .78rem; font-weight: 700; margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .host .hname .st { font-weight: 400; font-size: .62rem; }
+  .host .hname .st.ok { color: var(--green); }
+  .host .hname .st.ban { color: var(--red); }
+  .qslot { display: flex; gap: 5px; min-height: 30px; flex-wrap: wrap; margin-bottom: 8px; }
+  .utile {
+    font-family: monospace; font-size: .56rem; padding: 3px 7px; border-radius: 5px;
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted); animation: popin .25s;
+  }
+  .utile.fly { border-color: var(--blue); color: var(--blue); }
+  .utile.done { border-color: var(--green); color: var(--green); }
+  .utile.rej { border-color: var(--red); color: var(--red); }
+  @keyframes popin { 0% { transform: scale(.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+  .delaybar { height: 10px; border-radius: 5px; background: var(--bg); border: 1px solid var(--border); overflow: hidden; position: relative; }
+  .delaybar .fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--blue), var(--green)); transition: width .1s linear; }
+  .host.banned .delaybar .fill { background: var(--red); }
+  .hlabel { font-size: .58rem; font-family: monospace; color: var(--muted); margin-top: 4px; }
+
+  .frontier-feed { margin-top: 14px; border-top: 1px dashed var(--border); padding-top: 12px; }
+  .ff-title { font-size: .68rem; font-family: monospace; color: var(--muted); margin-bottom: 8px; }
+  .ff-row { display: flex; gap: 6px; flex-wrap: wrap; min-height: 28px; }
+  .sim-readout { margin-top: 12px; font-family: monospace; font-size: .78rem; color: var(--muted); min-height: 40px; }
+  .sim-readout .bad { color: var(--red); }
+  .sim-readout .good { color: var(--green); }
+  .sim-readout .warn { color: var(--amber); }
+
+  .sim-counter { position: absolute; top: 10px; right: 14px; font-family: monospace; font-size: 1.1rem; font-weight: 700; color: var(--blue); }
+  .sim-counter small { font-size: .55rem; color: var(--muted); font-weight: 400; display: block; text-align: right; }
+
+  details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
+  summary { cursor: pointer; padding: 13px 16px; font-weight: 600; font-size: .9rem; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+  summary::after { content: '+'; color: var(--blue); font-size: 1.15rem; }
+  details[open] summary::after { content: '−'; }
+  details .body { padding: 0 16px 14px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--border); padding-top: 10px; }
+  details .body code { color: var(--cyan); background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: .8rem; }
+
+  footer { padding: 36px 0 56px; color: var(--muted); font-size: .78rem; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="#problem">Problem</a>
+    <a href="#req">1 · Requirements</a>
+    <a href="#est">2 · Estimation</a>
+    <a href="#arch">3 · Architecture</a>
+    <a href="#frontier">4 · Frontier Sim</a>
+    <a href="#strategy">5 · Trade-offs</a>
+    <a href="#deep">6 · Deep Dives</a>
+    <a href="#fail">7 · Failures</a>
+    <a href="#follow">8 · Follow-ups</a>
+  </div>
+</nav>
+
+<header class="wrap" id="problem">
+  <h1>Design a Web Crawler</h1>
+  <p class="lead">The distributed-systems question wearing a "spider" costume. Three problems stacked: <strong>politeness (one host at a time, gently), frontier scheduling (what to crawl next), and the fetch-then-process pipeline</strong>. Interviewers are checking whether you think about robots.txt, rate limits, DNS, and failure semantics — the operational realities — not the HTTP GET.</p>
+  <div class="hero-badges">
+    <span class="badge">Core skill tested: <b>politeness + frontier scheduling</b></span>
+    <span class="badge">Framing: <b>failures are weather, not incidents</b></span>
+    <span class="badge">The killer: <b>infinite URL spaces</b></span>
+  </div>
+</header>
+
+<!-- ══════════ PHASE 1 ══════════ -->
+<section id="req" class="wrap">
+  <h2><span class="phase">Phase 1 · 0–5 min</span>Requirements — scope deliberately</h2>
+  <p>One-line restatement: <em>"Continuously fetch pages, extract links, discover new pages, store content for indexing — without harming any target site."</em></p>
+
+  <div class="grid2">
+    <div class="panel">
+      <span class="label" style="color:var(--blue)">In scope v1</span>
+      <ul style="margin:0">
+        <li>Seeds → fetch → extract links → discover new pages</li>
+        <li>Store raw content for the index pipeline</li>
+        <li>Respect robots.txt (v1, not v2 — it's legal hygiene)</li>
+        <li>General-purpose: ~10B pages, continuous recrawl — <strong>say the scope choice out loud</strong></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="label">Out of scope — say it out loud</span>
+      <ul style="margin:0">
+        <li>Building the index → different problem, different round; crawler hands off via events</li>
+        <li>JS rendering → headless browser pool = 100× cost, classify first (v2)</li>
+        <li>Focused crawler (one retailer) → no sharding drama, but robots becomes legal fast</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="panel warn">
+    <span class="label">The callout: failures are weather, not incidents</span>
+    Timeouts, 403s, redirects, DNS failures are <strong>the steady state, not exceptions</strong>. The design assumes them: retry-able (timeout, 503) vs not (404, DNS NXDOMAIN), backoff with jitter on retries. And nothing strong anywhere — <strong>duplicate fetches are wasteful, not wrong</strong>. State that out loud: it licenses an eventually-consistent URL-seen layer, which is the whole design.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 2 ══════════ -->
+<section id="est" class="wrap">
+  <h2><span class="phase">Phase 2 · 5–10 min</span>Estimation — oddly satisfying</h2>
+  <div class="grid3">
+    <div class="stat c1"><div class="n">10B</div><div class="d">pages, refreshed ~every 30 days</div></div>
+    <div class="stat c2"><div class="n">4K/s</div><div class="d">pages/s average → target capacity 20–40K/s headroom</div></div>
+    <div class="stat c3"><div class="n">0.4–2GB/s</div><div class="d">ingress at 4K/s × 100–500KB/page (HTML only)</div></div>
+  </div>
+  <div class="grid3" style="margin-top:10px">
+    <div class="stat c4"><div class="n">2PB</div><div class="d">raw storage: 10B × 200KB (compression/dedup reduces it)</div></div>
+    <div class="stat c1"><div class="n">40K+/s</div><div class="d">DNS lookups/s naive — the quiet bottleneck nobody sees</div></div>
+    <div class="stat c2"><div class="n">10K+</div><div class="d">concurrent connections per fetcher node (async IO)</div></div>
+  </div>
+  <div class="panel warn">
+    <span class="label">The number that shapes everything</span>
+    The <strong>refresh obligation</strong>: 10B pages ÷ 30 days ≈ 4K pages/s just to stand still — before discovery, retries, and redirects multiply the work. The frontier isn't a queue, it's <strong>a buffer with a scheduler inside</strong> (importance × freshness under a politeness constraint), sized to absorb the gap between "500M URLs just discovered" and "the fleet fetches 40K/s." Backpressure is the design, not a failure mode.
+  </div>
+</section>
+
+<!-- ══════════ PHASE 3 ══════════ -->
+<section id="arch" class="wrap">
+  <h2><span class="phase">Phase 3 · 10–20 min</span>Architecture — the skeleton</h2>
+  <p>The URL frontier is THE component. Everything else is plumbing around it.</p>
+
+  <div class="arch">
+    <!-- DISCOVERY LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">discover · continuous</span>
+      <div class="arch-row">
+        <div class="node client"><span class="icon">🌱</span><div class="t">Seeds + Found URLs</div><div class="s">new URLs flow in from everywhere, forever</div><span class="tag">CLIENT</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🧹</span><div class="t">Normalize</div><div class="s">lowercase host, strip tracking params, sort query params — same page, one URL</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">🌸</span><div class="t">Bloom Filter</div><div class="s">cheap "have I seen this?" prefilter — 1% false positives = occasionally skip an uncrawled URL, acceptable</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node db"><span class="icon">🗄️</span><div class="t">URL-Seen KV</div><div class="s">exact check; eventually consistent on purpose — a duplicate fetch is wasted bandwidth, not corruption</div><span class="tag">DATABASE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼ new URLs pass the gauntlet</div>
+    <!-- FRONTIER LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">frontier · THE component</span>
+      <div class="arch-row">
+        <div class="node queue"><span class="icon">📮</span><div class="t">Per-Host Queues</div><div class="s">one queue per host — one request at a time, robots Crawl-delay honored</div><span class="tag">MESSAGE QUEUE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🎚️</span><div class="t">Priority = importance × staleness</div><div class="s">don't FIFO 10B URLs — news homepages beat stale docs</div><span class="tag">SERVICE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node worker"><span class="icon">🗺️</span><div class="t">Host-Hash Sharding</div><div class="s">each frontier node owns a host's queue — politeness by construction, no cross-node coordination</div><span class="tag">WORKERS</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼ one URL at a time per host</div>
+    <!-- FETCH LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">fetch · async IO</span>
+      <div class="arch-row">
+        <div class="node worker"><span class="icon">🕷️</span><div class="t">Fetcher Fleet</div><div class="s">async event-loop IO, 10K+ concurrent per node — 99% of crawling is waiting on the network</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">🤖</span><div class="t">robots.txt Cache</div><div class="s">fetch once per host per day — politeness AND legal hygiene; ignore it and your IP range gets banned</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node cache"><span class="icon">📖</span><div class="t">DNS Cache</div><div class="s">40K lookups/s naive → the quiet bottleneck; cache aggressively, local resolver</div><span class="tag">CACHE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service"><span class="icon">🛡️</span><div class="t">GET (guarded)</div><div class="s">timeouts, max page size, redirect budget of 5 hops</div><span class="tag">SERVICE</span></div>
+      </div>
+    </div>
+    <div class="arrow down">▼ 2xx content flows out</div>
+    <!-- PIPELINE LANE -->
+    <div class="arch-lane">
+      <span class="lane-tag">process · async</span>
+      <div class="arch-row">
+        <div class="node db"><span class="icon">🗄️</span><div class="t">Object Store</div><div class="s">raw HTML, immutable, cheap — the perfect object-store workload</div><span class="tag">DATABASE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node worker"><span class="icon">🔗</span><div class="t">Link Extract</div><div class="s">normalize → dedupe → back to the frontier; the loop closes</div><span class="tag">WORKERS</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node queue"><span class="icon">📮</span><div class="t">Kafka Events</div><div class="s">metrics, indexing, ranking inputs — the crawler does NOT build the index, it hands off</div><span class="tag">MESSAGE QUEUE</span></div>
+        <span class="arrow">──▶</span>
+        <div class="node service" style="border-color:var(--pink)"><span class="icon">⏰</span><div class="t">Next-Crawl Scheduler</div><div class="s">page-type aware: news every few minutes, docs monthly; conditional GETs fetch the 304, not the page</div><span class="tag" style="background:rgba(247,120,186,.15);color:var(--pink)">SPECIAL</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:#9aa4b2"></span>client / special</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>service (logic)</span>
+      <span><span class="swatch" style="background:var(--purple)"></span>queue (frontier, events)</span>
+      <span><span class="swatch" style="background:var(--green)"></span>cache (robots, DNS, bloom)</span>
+      <span><span class="swatch" style="background:var(--amber)"></span>database (durable)</span>
+      <span><span class="swatch" style="background:var(--cyan)"></span>workers (fetch, extract)</span>
+    </div>
+  </div>
+
+  <div class="panel tip">
+    <span class="label">Why each piece is what it is</span>
+    <ul style="margin:0">
+      <li><strong>Why per-host queues instead of one big FIFO?</strong> Politeness is the constraint the whole system lives under: hitting one host with parallel requests gets you banned, and getting banned is worse than being slow. One queue per host = at most one in-flight request per host, by construction. The queue structure IS the politeness.</li>
+      <li><strong>Why Bloom filter + KV, not just KV?</strong> The URL-seen check is on the hot path of every discovered URL. The Bloom filter absorbs the lookups cheaply; only uncertain cases touch the KV store. False positives (1% at m/n ~10 bits) mean occasionally skipping an uncrawled URL — acceptable, state the rate. <em>You know Bloom filters from GoRedis — say it.</em></li>
+      <li><strong>Why async event-loop fetchers, not thread-per-connection?</strong> A crawler is 99% waiting on the network. One thread per connection = ~100 concurrent per node; an event loop (epoll / Go goroutines) = 10K+. It's the only shape that fits 40K fetches/s.</li>
+      <li><strong>Why host-hash sharded frontier?</strong> Shard the frontier by host hash → one node owns a host's queue → the politeness race is killed by construction (no two nodes can ever hit the same host simultaneously). Same deterministic-partitioning idea as one-lock-per-account in payments. If a shard dies, its hosts pause, rebalance, resume.</li>
+      <li><strong>Why the crawler doesn't build the index:</strong> raw HTML → object store + events → the search pipeline. Clean handoff via Kafka. Different problem, different interview round — saying that boundary is a senior signal.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 4 ══════════ -->
+<section id="frontier" class="wrap">
+  <h2><span class="phase">Phase 4 · 20–35 min</span>Politeness frontier simulator — where the round is won</h2>
+  <p>Three hosts, each with its own queue. Fetchers take ONE request at a time per host. Toggle politeness off and watch what happens:</p>
+
+  <div class="sim">
+    <div class="sim-controls">
+      <div class="toggle-wrap">
+        <div class="toggle" id="polite-toggle"></div>
+        <span>politeness <span id="pol-state" style="color:var(--green)">ON</span> — toggle OFF for a ban</span>
+      </div>
+      <button class="btn primary" id="btn-feed">📥 feed 6 URLs to the frontier</button>
+      <button class="btn reset" id="btn-reset">reset</button>
+    </div>
+    <div class="sim-stage">
+      <div class="sim-counter" id="frontier-counter">0 <small>fetched</small></div>
+      <div class="hosts" id="hosts"></div>
+      <div class="frontier-feed">
+        <div class="ff-title">🗑 infinite URL space demo — a calendar page that spawns URLs forever:</div>
+        <button class="btn danger" id="btn-calendar">📅 crawl example.com/calendar</button>
+        <div class="ff-row" id="cal-row"></div>
+        <div class="ff-title" id="cal-status" style="margin-top:6px"></div>
+      </div>
+    </div>
+    <div class="sim-readout" id="frontier-readout">Feed URLs and watch the per-host delay bars. Each host accepts ONE request per delay window.</div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 5 ══════════ -->
+<section id="strategy" class="wrap">
+  <h2><span class="phase">Phase 5</span>Trade-offs — choice + alternative + why</h2>
+  <table>
+    <tr><th>Decision</th><th>Alternative</th><th>Why</th></tr>
+    <tr><td>Per-host queues (one at a time per host)</td><td>Parallel per host</td><td>Politeness; getting banned is worse than slow. A banned host = data you never get.</td></tr>
+    <tr><td>Bloom + KV for URL-seen</td><td>Pure KV</td><td>Bloom absorbs hot-path lookups; 1% FP rate = occasionally skip an uncrawled URL — acceptable, state the rate.</td></tr>
+    <tr><td>Async event-loop fetchers</td><td>Thread-per-fetch</td><td>99% IO-wait: 10K+ concurrent per node vs ~100. Not a close call.</td></tr>
+    <tr><td>Host-hash sharded frontier</td><td>Global shared frontier</td><td>Politeness by construction; no cross-node coordination; dead shard = paused hosts, not corruption.</td></tr>
+    <tr><td>Eventual everything</td><td>Strong dedup</td><td>Duplicate fetch = wasted bandwidth, not corruption. Eventual licenses the whole shared-Bloom design.</td></tr>
+    <tr><td>Conditional GETs (ETag/Last-Modified)</td><td>Full re-fetch</td><td>Freshness for the price of a 304 — page-type crawl budgets tune the rate.</td></tr>
+  </table>
+</section>
+
+<!-- ══════════ PHASE 6 ══════════ -->
+<section id="deep" class="wrap">
+  <h2><span class="phase">Phase 6</span>Deep dives</h2>
+
+  <div class="panel">
+    <h3 style="margin-top:0">① URL normalization — the silent correctness problem</h3>
+    <p style="font-size:.9rem;margin:0"><span class="mono">example.com/</span>, <span class="mono">www.example.com</span>, <span class="mono">example.com/index.html</span>, <span class="mono">example.com/?utm_source=x</span> — same page, four URLs. Normalize (lowercase host, strip default ports, sort query params, strip tracking params) THEN check URL-seen. Skip this and you crawl the web 4× and the URL-seen store lies to you.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">② Infinite URL spaces — the real crawler killer</h3>
+    <p style="font-size:.9rem;margin:0">Calendars generate <span class="mono">/2026/10/09</span>, <span class="mono">/2026/10/10</span>… forever. Every link-extract finds a "next" URL; the frontier fills with infinite duplicates of one page. Defenses: cap URL length, cap query-param count, per-host page budgets. <strong>Mentioning this unprompted is a strong senior signal.</strong></p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">③ Freshness — when to re-crawl</h3>
+    <p style="font-size:.9rem;margin:0">Not all pages are equal: news homepages every few minutes, static docs monthly. Page-type crawl budgets + change detection via conditional GETs (fetch the 304, not the page). Adaptive: tune crawl rate to observed change rate. It's a scheduling optimization problem — frame it as such.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">④ Retry taxonomy — scope the retry, add jitter</h3>
+    <p style="font-size:.9rem;margin:0">Retry-able (timeout, 503) → backoff with jitter → retry queue. Permanent (404, DNS NXDOMAIN) → mark dead, drop. Your CDN retry-scoping story maps directly: don't amplify a host that's already struggling — retries with jitter are politeness applied to your own errors.</p>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">⑤ Cloaking & abuse edges</h3>
+    <p style="font-size:.9rem;margin:0">A site that 403s you → exponential backoff, reduced budget, eventual stop. A site serving crawler-specific content (cloaking) → compare with neutral fetches occasionally; it's a ranking/quality problem, not a crawler problem. Say that boundary.</p>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 7 ══════════ -->
+<section id="fail" class="wrap">
+  <h2><span class="phase">Phase 7 · 35–45 min</span>Failure modes — close every deep dive with one</h2>
+  <div class="grid2">
+    <div class="panel warn">
+      <span class="label">Frontier shard dies</span>
+      Its hosts pause (nobody else was allowed to touch them anyway — politeness by construction), rebalance the host hash ranges, resume. A paused host crawls later — the degradation is "less fresh," not wrong.
+    </div>
+    <div class="panel warn">
+      <span class="label">Host bans us (403)</span>
+      Exponential backoff, reduced crawl budget, eventual stop. This is why per-host queues exist: one banned host is contained, not a fleet-wide event. Getting banned is worse than being slow — the design accepts slow.
+    </div>
+    <div class="panel warn">
+      <span class="label">Frontier grows unboundedly (fetchers lag)</span>
+      That's backpressure, not an outage: crawl lower-priority stuff later. The frontier IS the buffer between discovery rate and fetch capacity. Priority scheduling decides what "later" costs you — old news, usually.
+    </div>
+    <div class="panel warn">
+      <span class="label">Same URL discovered by two nodes simultaneously</span>
+      Duplicate fetch possible — eventually consistent dedup means wasted bandwidth, no corruption. Say the trade-off out loud: strong dedup would put a coordination point on the discovery hot path to save a little bandwidth.
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ PHASE 8 ══════════ -->
+<section id="follow" class="wrap">
+  <h2><span class="phase">Phase 8</span>Follow-ups — drill until automatic</h2>
+
+  <details>
+    <summary>10B pages — how do you parallelize?</summary>
+    <div class="body">Host-hash sharding of the frontier (one node owns a host's politeness); fetchers stateless and horizontally scaled; the URL-seen store is the only shared state, and it's eventually consistent on purpose.</div>
+  </details>
+  <details>
+    <summary>How do you avoid crawling a page forever?</summary>
+    <div class="body">URL-seen + normalization + per-host budgets + conditional GETs. Four layers, each cheap; together they close the loop. The calendar trap is the case to name.</div>
+  </details>
+  <details>
+    <summary>The same URL discovered by two nodes simultaneously?</summary>
+    <div class="body">Duplicate fetch possible. Eventually consistent dedup: wasted bandwidth, no corruption. State the trade-off out loud — strong dedup = coordination on the discovery hot path.</div>
+  </details>
+  <details>
+    <summary>How do you crawl JS-heavy pages?</summary>
+    <div class="body">Headless browser pool — 100× the cost of a plain fetch, so classify first and render only pages that need it. Budget render capacity explicitly; it's the crawl's most expensive resource.</div>
+  </details>
+  <details>
+    <summary>What breaks at 100× scale?</summary>
+    <div class="body">DNS (the quiet bottleneck — cache aggressively, local resolvers), the URL-seen store hot path (Bloom absorbs it), and frontier memory (priority heap for 10B+ URLs). The fetchers scale trivially — that's the boring part, say so.</div>
+  </details>
+
+  <div class="panel say" style="margin-top:22px">
+    <span class="label">Summary card — your last 60 seconds</span>
+    "The crawler is a politeness system first and a fetching system second — per-host queues are the core data structure, everything else is plumbing. The frontier is the buffer with a scheduler inside: importance × freshness under a politeness constraint — an optimization problem, not a queue. Every failure mode is weather, not an incident: timeouts, bans, and dead links are the steady state. And the crawler hands off to indexing via events — it produces the river, it doesn't build the lake."
+  </div>
+</section>
+
+<footer>
+  system-design-prep · visual edition — web crawler demo
+</footer>
+
+<script>
+(function () {
+  // ── politeness frontier simulator ──
+  const HOSTS = [
+    { name: "example.com", queue: [], busy: false, banned: false, delay: 2200 },
+    { name: "news-site.org", queue: [], busy: false, banned: false, delay: 1800 },
+    { name: "shop.io", queue: [], busy: false, banned: false, delay: 2600 },
+  ];
+  let polite = true, fetched = 0, running = true;
+  const hostsEl = document.getElementById("hosts");
+  const readout = document.getElementById("frontier-readout");
+  const counterEl = document.getElementById("frontier-counter");
+
+  function render() {
+    hostsEl.innerHTML = HOSTS.map((h, i) => {
+      const status = h.banned ? '<span class="st ban">403 BANNED</span>' : (h.busy ? '<span class="st ok">fetching…</span>' : '<span class="st ok">ok</span>');
+      const tiles = h.queue.slice(0, 8).map(u => '<div class="utile ' + u.state + '">' + u.url + "</div>").join("");
+      const width = h.busy ? (h.busy ? 100 - Math.max(0, (h.busyUntil - performance.now()) / h.delay) * 100 : 0) : 0;
+      return `
+        <div class="host ${h.banned ? "banned" : ""}" data-i="${i}">
+          <div class="hname"><span>${h.icon || "🌐"} ${h.name}</span>${status}</div>
+          <div class="qslot">${tiles || '<div class="utile">∅ queue empty</div>'}</div>
+          <div class="delaybar"><div class="fill" style="width:${h.banned ? 100 : width}%"></div></div>
+          <div class="hlabel">${h.banned ? "host refuses all requests — backoff → reduced budget → stop" : "1 request per " + (h.delay / 1000).toFixed(1) + "s (robots Crawl-delay honored)"}</div>
+        </div>`;
+    }).join("");
+    counterEl.innerHTML = fetched + " <small>pages fetched</small>";
+  }
+
+  function tickHosts() {
+    HOSTS.forEach(h => {
+      if (h.banned || h.busy || !h.queue.length) return;
+      const u = h.queue[0];
+      // politeness off: hammer the host
+      if (!polite && h.parallelHits >= 4) {
+        h.banned = true;
+        h.queue.forEach(q => q.state = "rej");
+        h.busy = false;
+        readout.innerHTML = '<span class="bad">✗ BANNED (403).</span> You hit ' + h.name + ' with parallel requests — the host ignored its robots.txt/Crawl-delay, the WAF blocked your IP range. All queued URLs rejected. <span class="bad">Getting banned is worse than slow.</span> Toggle politeness back on and reset.';
+        return;
+      }
+      h.busy = true;
+      h.busyUntil = performance.now() + h.delay;
+      u.state = "fly";
+      setTimeout(() => {
+        h.busy = false;
+        h.queue.shift();
+        fetched++;
+        render();
+      }, h.delay);
+    });
+    render();
+    requestAnimationFrame(() => {});
+  }
+
+  function feed(n) {
+    const paths = ["/index", "/news", "/blog", "/shop/item", "/about", "/p/42", "/faq", "/docs"];
+    for (let i = 0; i < n; i++) {
+      const h = HOSTS[Math.floor(Math.random() * 3)];
+      h.queue.push({ url: paths[Math.floor(Math.random() * paths.length)], state: "" });
+    }
+    readout.innerHTML = polite
+      ? '<span class="good">✓ Politeness ON:</span> each host serves one request per delay window; queues buffer the rest. Slower — but nobody bans you, and you crawl forever.'
+      : '<span class="warn">⚠ Politeness OFF:</span> fetchers hammer hosts in parallel. Watch for the ban.';
+    render();
+  }
+
+  document.getElementById("btn-feed").onclick = () => feed(6);
+  document.getElementById("btn-reset").onclick = () => {
+    HOSTS.forEach(h => { h.queue = []; h.busy = false; h.banned = false; h.parallelHits = 0; });
+    fetched = 0;
+    readout.innerHTML = "Reset. Feed URLs and watch the per-host delay bars.";
+    render();
+  };
+  const ptoggle = document.getElementById("polite-toggle");
+  const pstate = document.getElementById("pol-state");
+  ptoggle.onclick = () => {
+    polite = !polite;
+    ptoggle.classList.toggle("on", !polite);
+    pstate.textContent = polite ? "ON" : "OFF";
+    pstate.style.color = polite ? "var(--green)" : "var(--red)";
+    if (!polite) {
+      // simulate parallel hammering: fill all queues and mark parallel hits
+      HOSTS.forEach(h => {
+        h.parallelHits = (h.parallelHits || 0);
+        for (let i = 0; i < 6; i++) h.queue.push({ url: "/page" + i, state: "" });
+      });
+      readout.innerHTML = '<span class="bad">⚠ Politeness OFF:</span> parallel connections on every host. The frontier is supposed to serialize this — with it off, hosts see a DDoS-shaped request pattern. Keep feeding / wait…';
+      // after a short hammer window, ban hosts proportionally
+      setTimeout(() => {
+        HOSTS.forEach((h, idx) => {
+          h.parallelHits = 4 + idx;
+        });
+        tickHosts();
+      }, 1200);
+    }
+  };
+
+  // continuous re-render for delay bars
+  setInterval(() => {
+    HOSTS.forEach(h => {
+      if (h.busy && performance.now() > h.busyUntil) { h.busy = false; }
+    });
+    render();
+  }, 120);
+
+  render();
+
+  // ── infinite URL space demo ──
+  const calRow = document.getElementById("cal-row");
+  const calStatus = document.getElementById("cal-status");
+  let calDay = 9, calN = 0, calTimer = null;
+  document.getElementById("btn-calendar").onclick = () => {
+    clearInterval(calTimer);
+    calRow.innerHTML = ""; calN = 0; calDay = 9;
+    calStatus.innerHTML = '<span style="color:var(--amber)"> crawling example.com/calendar/2026/10/' + calDay + ' → links found: "next day" …</span>';
+    calTimer = setInterval(() => {
+      calN++;
+      const el = document.createElement("div");
+      el.className = "utile fly";
+      el.textContent = "/2026/10/" + (calDay++);
+      calRow.insertBefore(el, calRow.firstChild);
+      while (calRow.children.length > 12) calRow.removeChild(calRow.lastChild);
+      if (calN >= 20) {
+        clearInterval(calTimer);
+        calStatus.innerHTML = '<span style="color:var(--red)">✗ 20 URLs discovered from ONE page, and it will never stop — tomorrow always exists.</span> This is the infinite URL space: the frontier fills with calendar pages forever. Defenses: cap URL length, cap query params, <b style="color:var(--green)">per-host page budget — here it stopped at 20</b>. Mention this unprompted; it\'s a strong senior signal.';
+      } else if (calN % 5 === 0) {
+        calStatus.innerHTML = '<span style="color:var(--amber)">' + calN + ' URLs discovered… every page links to a "next day" that doesn\'t exist yet. The frontier is filling with duplicates of one page.</span>';
+      }
+    }, 240);
+  };
+
+  // ── nav ──
+  const links = [...document.querySelectorAll("nav a")];
+  window.addEventListener("scroll", () => {
+    let cur = "";
+    document.querySelectorAll("section, header").forEach(s => {
+      if (window.scrollY >= s.offsetTop - 80) cur = s.id;
+    });
+    links.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + cur));
+  }, { passive: true });
+})();
+</script>
+</body>
+</html>

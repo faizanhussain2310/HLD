@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0c43d328-5a25-4dd4-b70f-98b4a181a82c",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-url-shortener-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/url-shortener.html",
+  "specification": {
+    "sha256": "2b5d1d0c43168f05894141a783a33d529ffee3cd39cd1a958d0b679b4265270a",
+    "bytes": 5716
+  },
+  "artifact": {
+    "sha256": "aa635051f77eb800631d507f4f2ed2726d41ffeedff902b3c1f61e05bb41eb7f",
+    "bytes": 827850
+  }
+}

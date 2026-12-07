@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "54012e69-84bb-40b6-9fc2-50f9a62325c7",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-google-sheets-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/google-sheets.html",
+  "specification": {
+    "sha256": "8a22de523d058b68a8297baad749510756a5af94dc09e5b3a5d81bdb138dd45e",
+    "bytes": 6687
+  },
+  "artifact": {
+    "sha256": "f304c068136cfd16f012730ccd686f4f9ddd64fcd982b1ebb2c137508836548a",
+    "bytes": 828162
+  }
+}

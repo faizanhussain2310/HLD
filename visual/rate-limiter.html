@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rate Limiter · interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🚦 Rate Limiter</div>
+  <a class="notes" href="rate-limiter-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Say yes or no in under 1 ms.<br>Same answer on every server.</h1>
+  <p>"Token bucket" is the easy part. The interview is about <b>atomic counters across many nodes</b>, whose clock you trust, and what happens when the limiter itself breaks.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>atomicity + hot-path latency</b></span><span class="pill">🏭 your story: <b>PhonePe token bucket, 70% peak RU cut</b></span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Decide in under a millisecond if this request is allowed, consistently across all servers."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="🔑">Limit per user + per endpoint (IP for logged-out traffic)</li><li data-i="🌊">Allow short bursts, cap the steady rate</li><li data-i="🛑">Reply <b>429 + Retry-After</b> when over</li><li data-i="🎛️">Change rules without a deploy</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡"><b>&lt; 1 ms</b> added per request: it is on every call</li><li data-i="🌐">Shared across all nodes (not N × the limit)</li><li data-i="🎯">Approximate is fine: a few % over is OK</li><li data-i="🧯">Limiter down must not take the site down</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="📱">Client-side limits (curl ignores them)</li><li data-i="🧾">Exact quota billing (different precision tier)</li><li data-i="🛡️">DDoS at the network edge (that is a WAF/CDN job)</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Limit by user, IP, endpoint, or global?</div><div class="b">User + endpoint. IP only for logged-out traffic: a whole college dorm can share one IP.</div></div></div>
+    <div class="flip"><div><div class="f">Hard cap, or allow bursts?</div><div class="b"><b>Bursts.</b> Humans are bursty. Token bucket: burst size and steady rate are two separate dials.</div></div></div>
+    <div class="flip"><div><div class="f">If the limiter is down: let traffic in, or block it?</div><div class="b"><b>Fail-open</b> for product APIs (log + alert). <b>Fail-closed</b> for money endpoints. Pick by blast radius.</div></div></div>
+    <div class="flip"><div><div class="f">Is "roughly right" OK?</div><div class="b">Yes. A few % over the limit is fine for abuse control. That one answer makes everything cheaper.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: memory is never the problem</h2>
+  <p class="sub">Drag the sliders. Memory stays tiny. The red cards are the real limits.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    ~100 MB of counters fits anywhere. What matters is that <b>every single request pays the Redis round trip</b>, and one Redis shard tops out near 100K ops/s. <b>Latency and atomicity, not size.</b></div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the keys</h2>
+  <p class="sub">The hot path is one read-modify-write on one small key, 75K times a second. That picks Redis. Only <b>two real structures</b>: the bucket key (hot, losable) and the rules (cold, durable). Everything else is logs.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/rate-limiter.html" title="rate-limiter architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/rate-limiter.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one request, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two requests, one bucket</h2>
+  <p class="sub">Two servers, one counter. Step through tick by tick and watch the key in the middle.</p>
+  <span class="k">Race 1: two servers grab the last token</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: a burst on each side of the minute boundary</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🪣</span><b>Token bucket</b> per user + endpoint: burst = capacity, steady rate = refill.</div>
+    <div><span>⚛️</span><b>One Lua script</b> in Redis: refill, check and take in one atomic round trip.</div>
+    <div><span>🕰️</span><b>Redis TIME</b> for refill math. One clock, never the app server's.</div>
+    <div><span>⏳</span><b>TTL on every key</b>: idle users vanish, memory stays bounded.</div>
+    <div><span>🧯</span><b>Fail-open</b> for product APIs, <b>fail-closed</b> for money. Breaker + local fallback.</div>
+    <div><span>🪃</span><b>429 + Retry-After</b> + client jitter, so rejected users don't all come back together.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Token bucket in Redis, refilled and taken by one atomic Lua script using Redis time. Keys are per user and endpoint with a TTL. If QPS demands it, a local pre-check in front, synced to Redis. Fail-open with alerts for product APIs, fail-closed for money. At PhonePe I built a token bucket in front of DB queries and cut peak RU by 70%."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "dau", label: "Daily active users", min: 10e6, max: 500e6, step: 10e6, value: 100e6, fmt },
+    { id: "per", label: "API calls per user / day", min: 5, max: 100, step: 5, value: 20 },
+    { id: "peak", label: "Peak multiplier", min: 2, max: 10, step: 1, value: 3, fmt: x => x + "×" },
+    { id: "live", label: "Users active at the same moment", min: .5, max: 5, step: .5, value: 1, fmt: x => x + "%" },
+    { id: "bytes", label: "Bytes per bucket key", min: 50, max: 300, step: 10, value: 100, fmt: x => x + " B" },
+    { id: "rtt", label: "Redis round trip", min: .2, max: 3, step: .1, value: .5, fmt: x => x.toFixed(1) + " ms" },
+  ],
+  compute: v => {
+    const day = v.dau * v.per, avg = day / 86400, peak = avg * v.peak, keys = v.dau * v.live / 100 * 5;
+    return [
+      { v: fmt(day), l: "checks / day" },
+      { v: fmt(avg), l: "avg checks / s" },
+      { v: fmt(peak), l: "peak checks / s", h: "one Redis shard ≈ 100K ops/s", pct: peak / 2000, hot: peak > 100000 },
+      { v: Math.ceil(peak / 100000) + "", l: "Redis shards needed", h: "shard by key: a user lives on one shard" },
+      { v: (keys * v.bytes / 1e6).toFixed(0) + " MB", l: "memory for live keys", h: "5 endpoints per user · boring" },
+      { v: v.rtt.toFixed(1) + " ms", l: "added to EVERY request", h: v.rtt > 1 ? "🔥 over budget → local pre-check" : "inside the 1 ms budget", pct: v.rtt * 50, hot: v.rtt > 1 },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "Redis", verdict: "yes", tag: "PICK", why: "In memory, single-threaded, sub-ms. <b>Lua scripts run atomically</b>, so check-and-take is one round trip with no race. TTL cleans up idle keys for free. Counters are rebuildable, so losing a second of them is fine." },
+    { name: "Postgres", verdict: "no", tag: "NOT FOR COUNTERS", why: "A disk write per request at 75K/s, all fighting over one hot user row. ACID across many rows is wasted on one counter. Fine for the <b>rules</b> table, which changes a few times a day." },
+    { name: "Memcached", verdict: "no", tag: "NO", why: "Has INCR but no scripts. Refill + check + take becomes two round trips with a stale read in between, so the race comes back. CAS works but retries a lot." },
+    { name: "Kafka in the hot path", verdict: "no", tag: "NO", why: "The check is a <b>synchronous gate</b>. A queue adds latency and the answer is stale by the time it's read. Kafka only carries decision logs, after the fact." },
+    { name: "In-process memory", verdict: "side", tag: "LOCAL PRE-CHECK", why: "Zero network hop, but each node only sees its own traffic (N nodes = N × the limit). Use it in front of Redis for hot keys and as the fallback when Redis is down." },
+    { name: "Kafka", verdict: "side", tag: "LOGS ONLY", why: "Allow/deny events go here fire-and-forget for dashboards and abuse analysis. Losing some is fine." },
+  ],
+  tables: [
+    { name: "rl:{user}:{endpoint}", store: "Redis", short: "the bucket", purpose: "One Redis hash per user + endpoint. The Lua script reads it, adds tokens for the time passed, takes one, writes it back. <b>All in one atomic step.</b>",
+      cols: [["key", "rl:alice:orders", "IP keys look like rl:ip:1.2.3.4:login", "PK"], ["tokens", "FLOAT", "can be fractional between refills"], ["ts", "INT (ms)", "last refill time, from <code>redis.call('TIME')</code>"], ["TTL", "capacity ÷ rate × 2", "20 ÷ 10 × 2 = 4s: idle buckets disappear"]],
+      rows: [["key", "tokens", "ts", "ttl"], ["rl:alice:orders", "4", "10:00:00.200", "4s"], ["rl:bob:search", "57.5", "10:00:00.180", "20s"], ["rl:ip:49.36.1.7:login", "0", "10:00:00.150", "120s"]],
+      note: "A missing key means a <b>full bucket</b>. That is why expiry and even losing Redis are safe: the worst case is a user gets one extra burst. Redis Cluster shards by key hash, so one user's bucket lives on exactly one shard." },
+    { name: "rate_limit_rules", store: "PG", short: "who gets how much", purpose: "The limits themselves. Edited rarely, read constantly, so every gateway pod <b>caches them in memory</b> and refreshes every 30s. The hot path never reads this table.",
+      cols: [["rule_id", "BIGINT", "", "PK"], ["endpoint", "TEXT", "/orders, /login, /search"], ["tier", "ENUM", "free · pro · internal"], ["capacity", "INT", "burst size", "CHECK"], ["refill_per_sec", "NUMERIC", "steady rate", "CHECK"], ["fail_mode", "ENUM", "OPEN · CLOSED"], ["version", "INT", "for rollback"]],
+      rows: [["endpoint", "tier", "capacity", "refill/s", "fail_mode"], ["/orders", "free", "20", "10", "OPEN"], ["/login", "any", "5", "0.1", "CLOSED"], ["/pay", "any", "10", "2", "CLOSED"]],
+      note: "<code>UNIQUE (endpoint, tier, version)</code>. <code>CHECK (capacity &gt; 0 AND refill_per_sec &gt; 0)</code> blocks the classic \"limit 0\" typo at write time. Keep old versions so rollback is one click." },
+    { name: "rl.decisions", store: "Kafka", short: "allow/deny log", purpose: "Every decision as an event, sent <b>after</b> the response. Feeds the 429-rate dashboard and abuse detection.",
+      cols: [["key", "user_id", "partition key"], ["endpoint", "TEXT", ""], ["decision", "ALLOW · DENY", ""], ["tokens_left", "FLOAT", ""], ["ts", "INT (ms)", ""]],
+      note: "Sampled (say 10% of allows, 100% of denies) to keep volume sane. Buffered in the pod and dropped if the buffer fills: logs never slow a request." },
+  ],
+});
+
+/* ───── journey ───── */
+const PH = "📱 Alice's app", GW = "🚪 Gateway", LO = "🪣 Local", R = "⚡ Redis", DB = "🗄️ Orders DB", K = "📮 Kafka", M = "📊 Dashboards";
+SD.journey(document.getElementById("journey"), {
+  key: "rate-limiter",
+  hops: [
+    { id: "app", icon: "📱", name: "Alice's app", sub: "sends the call", type: "client", about: {
+        what: "The phone app. It calls <code>POST /orders</code> with Alice's login token. On a 429 it reads <b>Retry-After</b> and waits.",
+        why: "Client-side limits are only a courtesy: anyone with curl skips them. The real limit must live on the server.",
+        fails: "A buggy retry loop can hammer us. That is exactly what the limiter is for. Good clients add random jitter to Retry-After.",
+        analogy: "A customer at a counter. A polite one waits when told \"come back in 1 minute\"." } },
+    { id: "gw", icon: "🚪", name: "Gateway", sub: "limiter middleware", type: "service", about: {
+        what: "Every request passes through here. It finds out <b>who</b> (user) and <b>what</b> (endpoint), builds the key <code>rl:alice:orders</code>, asks the limiter, then forwards or replies 429.",
+        why: "One place for every service, so no team re-builds throttling. Coarse global limits sit here; fine limits for one fragile resource can sit next to that resource.",
+        fails: "Stateless pods behind a load balancer. A pod dying loses nothing because the counters live in Redis, not in the pod.",
+        analogy: "The ticket checker at a stadium gate." } },
+    { id: "rules", icon: "🎛️", name: "Rules config", sub: "who gets how much", type: "special", about: {
+        what: "The table of limits: <i>/orders, free tier: burst 20, 10/s</i>. Each gateway pod keeps a copy in memory and refreshes it every 30s.",
+        why: "Limits change without a deploy. The hot path reads the in-memory copy, never the database.",
+        fails: "Down: pods keep using the last copy they have. A bad push (limit 0): versioned rules, a canary, and one-click rollback.",
+        analogy: "The price list taped to the counter. If the head office is closed, you still use the list you have." } },
+    { id: "local", icon: "🪣", name: "Local pre-check", sub: "in-process", type: "cache", about: {
+        what: "A tiny in-memory bucket inside each gateway pod. Normally it just says \"ask Redis\". For <b>hot keys</b> it answers alone for a few ms, and it is the fallback when Redis is down.",
+        why: "Zero network hop. It sees only this pod's traffic, so alone it would allow N × the limit; paired with Redis it is cheap and roughly right.",
+        fails: "It is memory in a pod: if the pod dies it is just gone, and Redis still has the global count.",
+        analogy: "A cashier's own tally sheet next to the shop's central register." } },
+    { id: "redis", icon: "⚡", name: "Redis + Lua", sub: "the global count", type: "cache", about: {
+        what: "Holds one bucket per key. A <b>Lua script</b> runs inside Redis: add tokens for the time passed (using Redis's own clock), take one if any, return allow/deny. One round trip, ~0.3 ms.",
+        why: "Redis runs one command at a time, so the script can't be interrupted. No two servers can both grab the last token.",
+        fails: "Replica takes over in seconds. Meanwhile: fail-open (allow + alert) or fail-closed (reject) by rule. Lost counters just mean full buckets: a small, safe overshoot.",
+        analogy: "One shared turnstile counter that only one hand can click at a time." } },
+    { id: "api", icon: "🧾", name: "Orders API", sub: "the real work", type: "service", about: {
+        what: "The backend the limiter protects. It only sees requests that were allowed.",
+        why: "Rate limiting is load protection: it keeps one noisy user from starving everyone else of this service.",
+        fails: "If it is slow, the gateway's circuit breaker returns 503 fast. Clients retry with backoff and the same idempotency key.",
+        analogy: "The kitchen behind the counter. The ticket checker exists so it isn't flooded." } },
+    { id: "db", icon: "🗄️", name: "Orders DB", sub: "protected resource", type: "db", about: {
+        what: "Where orders are written. Often the thing that actually runs out first.",
+        why: "Your PhonePe story: a <b>token bucket in front of DB queries</b> throttled a batch sync job and cut peak RU by 70%. The limiter lived next to the DB because the budget was local.",
+        fails: "If a batch job floods it, everyone slows down. A per-instance token bucket on the batch job's queries gives user traffic headroom.",
+        analogy: "A narrow bridge. You meter cars onto it before it jams." } },
+    { id: "kafka", icon: "📮", name: "Kafka", sub: "decision log", type: "queue", about: {
+        what: "Allow/deny events go here <b>after</b> the response, fire-and-forget, sampled.",
+        why: "Dashboards and abuse detection need the data, but a request must never wait for a log write.",
+        fails: "Down: the pod buffers events in memory and drops the oldest if full. Requests are never slowed.",
+        analogy: "A CCTV recorder. If it fails, the gate still works." } },
+    { id: "dash", icon: "📊", name: "Dashboards", sub: "429 rate · alerts", type: "workers", about: {
+        what: "Reads the decision log. Shows 429 rate per rule and per user, and pages someone when it jumps.",
+        why: "A wrong rule looks exactly like an outage to users. You only find out from the 429 graph.",
+        fails: "Late data is fine. Gateways also export a local 429 counter, so alerts still fire if Kafka lags.",
+        analogy: "The stadium's crowd monitor screen." } },
+  ],
+  initial: {
+    [PH + " › screen"]: "Place order",
+    [GW + " › rules copy"]: "empty",
+    [LO + " › hot keys"]: "none",
+    [R + " › rl:alice:orders"]: "3 tokens · ts 10:00:00.000",
+    [DB + " › orders"]: "41 rows",
+    [K + " › rl.decisions"]: "empty",
+    [M + " › 429 rate"]: "0.2%",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Alice taps <b>Place order</b>. The app sends <code>POST /orders</code> with her login token.", set: { [PH + " › screen"]: "⏳ spinner" } },
+    /*1*/ { hop: "gw", text: "Gateway checks the token → user <b>alice</b>, endpoint <b>/orders</b>. Key: <code>rl:alice:orders</code>." },
+    /*2*/ { hop: "rules", text: "Rule from the in-memory copy: <b>burst 20, refill 10/s</b>, fail-open. No database call.", set: { [GW + " › rules copy"]: "/orders: 20 burst · 10/s · v41" } },
+    /*3*/ { hop: "local", text: "Local pre-check: alice is not a hot key, so ask Redis for the global answer." },
+    /*4*/ { hop: "redis", text: "Lua script: 0.2s passed × 10/s = <b>+2 tokens</b> (3 → 5), take 1 → <b>4 left</b>. Time comes from <code>redis.call('TIME')</code>. One round trip, ~0.3 ms.", set: { [R + " › rl:alice:orders"]: "4 tokens · ts 10:00:00.200" } },
+    /*5*/ { hop: "gw", text: "Allowed. Adds <code>X-RateLimit-Remaining: 4</code> and forwards the request." },
+    /*6*/ { hop: "api", text: "Orders API validates the cart and builds the order." },
+    /*7*/ { hop: "db", text: "<code>INSERT</code> the order.", set: { [DB + " › orders"]: "42 rows" } },
+    /*8*/ { hop: "app", text: "Alice sees <b>✓ Order placed</b>. The limiter added under 1 ms.", set: { [PH + " › screen"]: "✓ Order placed" } },
+    /*9*/ { hop: "kafka", text: "After the response, the gateway sends an <b>ALLOW</b> event to Kafka. Fire-and-forget.", set: { [K + " › rl.decisions"]: "1 ALLOW" } },
+    /*10*/{ hop: "dash", text: "The dashboard counts it. 429 rate for /orders is normal." },
+    /*11*/{ hop: "redis", text: "Alice goes idle. After the <b>4s TTL</b> the key expires. Next time she starts with a full bucket. Memory stays bounded.", set: { [R + " › rl:alice:orders"]: "expired (= full)" } },
+  ],
+  failures: [
+    { id: "over", hop: "redis", title: "Over the limit → 429", at: 4, resume: 5, steps: [
+      { hop: "app", kind: "bad", text: "A bug in the app's retry loop fires <b>30 requests in 1 second</b>. The bucket drains to 0.", set: { [R + " › rl:alice:orders"]: "0 tokens · ts 10:00:00.200" } },
+      { hop: "gw", kind: "info", text: "Lua returns DENY. Gateway replies <b>429 + Retry-After: 1</b>. Orders API and the DB never see these requests.", set: { [PH + " › screen"]: "⚠️ Too many requests", [M + " › 429 rate"]: "0.4%" } },
+      { hop: "app", kind: "retry", text: "The app waits 1s <b>plus random jitter</b>, then sends one request." },
+      { hop: "redis", kind: "fix", text: "1s × 10/s = +10 tokens, take 1 → <b>9 left</b>. Allowed ↓", set: { [R + " › rl:alice:orders"]: "9 tokens · ts 10:00:01.300", [M + " › 429 rate"]: "0.2%" } },
+    ]},
+    { id: "retrystorm", hop: "app", title: "Everyone retries at once", at: 0, resume: 1, steps: [
+      { hop: "app", kind: "bad", text: "A flash sale. 1M users got a 429 at 10:00:00 and every app retries at <b>exactly</b> 10:00:01. A new spike, made by us." },
+      { hop: "gw", kind: "info", text: "Fixed-delay retries line everyone up. The 429 rate stays high for minutes.", set: { [M + " › 429 rate"]: "35% 🚨" } },
+      { hop: "app", kind: "retry", text: "Apps use <b>Retry-After + random jitter</b> + exponential backoff. Retries spread over seconds." },
+      { hop: "gw", kind: "fix", text: "The wave flattens. Alice's request comes in on its own ↓", set: { [M + " › 429 rate"]: "0.2%" } },
+    ]},
+    { id: "gwcrash", hop: "gw", title: "Gateway pod dies", at: 1, resume: 2, steps: [
+      { hop: "gw", kind: "bad", text: "The gateway pod handling Alice's call crashes.", set: { "down:gw": true } },
+      { hop: "app", kind: "retry", text: "Connection reset. The app retries after 0.5s with the <b>same idempotency key</b>, so no duplicate order is possible." },
+      { hop: "gw", kind: "fix", text: "The load balancer sends it to pod 2. <b>Nothing was lost</b>: counters live in Redis, not in the pod.", set: { "down:gw": false } },
+    ]},
+    { id: "rulesdown", hop: "rules", title: "Rules service down", at: 2, resume: 3, steps: [
+      { hop: "rules", kind: "bad", text: "The rules database is unreachable. The 30s refresh fails.", set: { "down:rules": true } },
+      { hop: "gw", kind: "info", text: "Keep using the <b>last good copy</b> in memory. Limits rarely change, so a stale copy is safe." },
+      { hop: "rules", kind: "fix", text: "Back after 2 minutes. Next refresh succeeds.", set: { "down:rules": false, [GW + " › rules copy"]: "/orders: 20 burst · 10/s · v41" } },
+    ]},
+    { id: "badrule", hop: "rules", title: "Bad rule pushed (limit 0)", at: 3, resume: 3, steps: [
+      { hop: "rules", kind: "bad", text: "Someone pushes v42 with <b>refill 0/s</b> for /orders by mistake.", set: { [GW + " › rules copy"]: "/orders: 0/s ❌ v42" } },
+      { hop: "gw", kind: "info", text: "Every order now gets 429. To users this <b>looks like an outage</b>, caused by the protection layer.", set: { [PH + " › screen"]: "⚠️ Too many requests", [M + " › 429 rate"]: "60% 🚨" } },
+      { hop: "dash", kind: "info", text: "The 429 graph spikes and pages on-call within a minute." },
+      { hop: "rules", kind: "fix", text: "Roll back to <b>v41</b> in one click. Prevent it next time: <code>CHECK refill &gt; 0</code> + canary to 1% of pods first.", set: { [GW + " › rules copy"]: "/orders: 20 burst · 10/s · v41", [M + " › 429 rate"]: "0.2%" } },
+      { hop: "app", kind: "retry", text: "Alice taps again ↓", set: { [PH + " › screen"]: "⏳ spinner" } },
+    ]},
+    { id: "hotkey", hop: "local", title: "Hot key: one user floods", at: 3, resume: 3, steps: [
+      { hop: "redis", kind: "bad", text: "A scraper with a stolen token sends <b>50K req/s</b> as <code>rl:bot42:orders</code>. All of it lands on one Redis shard → CPU 100%. Alice's key is on that shard too.", set: { "down:redis": true } },
+      { hop: "local", kind: "fix", text: "Pods mark bot42 <b>hot</b> and answer DENY locally for 10 ms windows, without asking Redis. Shard load drops 99%.", set: { [LO + " › hot keys"]: "bot42 (local deny)", "down:redis": false } },
+      { hop: "gw", kind: "fix", text: "Still flooding? Push it to the <b>WAF/edge block list</b>. At that point it's an attack, not a rate-limit problem." },
+      { hop: "redis", kind: "info", text: "The shard is healthy again. Alice's request carries on ↓" },
+    ]},
+    { id: "redisdown", hop: "redis", title: "Redis dies", at: 4, resume: 5, steps: [
+      { hop: "redis", kind: "bad", text: "The Redis primary for this shard dies. Calls time out.", set: { "down:redis": true, [R + " › rl:alice:orders"]: "unreachable" } },
+      { hop: "gw", kind: "info", text: "Circuit breaker on Redis (5 ms timeout) opens. /orders is <b>fail-open</b>, so don't block Alice. (/pay is fail-closed and would 503.)" },
+      { hop: "local", kind: "fix", text: "Fall back to the local bucket with <b>limit ÷ number of pods</b>. Rough, but still a limit.", set: { [LO + " › hot keys"]: "fallback mode" } },
+      { hop: "redis", kind: "fix", text: "A replica is promoted in ~10s. Lost counters = <b>full buckets</b>: a small, safe overshoot.", set: { "down:redis": false, [R + " › rl:alice:orders"]: "19 tokens (fresh) · ts 10:00:10.000", [LO + " › hot keys"]: "none" } },
+    ]},
+    { id: "skew", hop: "gw", title: "Clock skew between servers", at: 4, resume: 5, steps: [
+      { hop: "gw", kind: "bad", text: "Old design: each pod computes the refill with <b>its own clock</b>. Pod B is 2s ahead → it thinks 2s passed → <b>+20 tokens</b>. Limits drift." },
+      { hop: "gw", kind: "info", text: "Nobody notices in tests. In prod, some users get double bursts and others get 429s too early." },
+      { hop: "redis", kind: "fix", text: "Move the math into Lua with <code>redis.call('TIME')</code>. <b>One clock</b> for everyone.", set: { [R + " › rl:alice:orders"]: "4 tokens · ts 10:00:00.200" } },
+    ]},
+    { id: "apidown", hop: "api", title: "Orders API overloaded", at: 6, resume: 6, steps: [
+      { hop: "api", kind: "bad", text: "Orders API is slow (a bad deploy). Requests that passed the limiter pile up.", set: { "down:api": true } },
+      { hop: "gw", kind: "info", text: "The gateway's circuit breaker trips and returns <b>503 in ms</b> instead of hanging for 30s.", set: { [PH + " › screen"]: "⚠️ Try again" } },
+      { hop: "app", kind: "retry", text: "The app retries with backoff + jitter, <b>same idempotency key</b>. Note: retries spend tokens too." },
+      { hop: "api", kind: "fix", text: "Deploy rolled back. Breaker half-opens, test calls pass, it closes ↓", set: { "down:api": false, [PH + " › screen"]: "⏳ spinner", [R + " › rl:alice:orders"]: "3 tokens · ts 10:00:01.000" } },
+    ]},
+    { id: "dbflood", hop: "db", title: "Batch job floods the DB", at: 7, resume: 7, steps: [
+      { hop: "db", kind: "bad", text: "A nightly batch sync fires thousands of queries a second. DB usage hits 100%. Alice's insert is stuck in the queue.", set: { "down:db": true } },
+      { hop: "db", kind: "fix", text: "<b>Your PhonePe fix</b>: a token bucket in front of the batch job's DB client. It can only spend N queries/s. Peak RU dropped 70%.", set: { "down:db": false } },
+      { hop: "api", kind: "info", text: "User traffic gets its headroom back. The batch job finishes a bit later, which nobody minds ↓" },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka down", at: 9, resume: 10, steps: [
+      { hop: "kafka", kind: "bad", text: "Kafka is down. The decision event can't be sent.", set: { "down:kafka": true } },
+      { hop: "gw", kind: "info", text: "Alice already got ✓. The event sits in a <b>small in-memory buffer</b>; if it fills, the oldest are dropped. Logs never block requests.", set: { [K + " › rl.decisions"]: "buffered in pod" } },
+      { hop: "kafka", kind: "fix", text: "Kafka is back. The buffer flushes.", set: { "down:kafka": false, [K + " › rl.decisions"]: "1 ALLOW" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Alice has <b>1 token left</b>. Two of her requests hit <b>two different gateway pods</b> at the same instant. <b>Only one should pass.</b>",
+  lanes: { a: "🚪 Pod 1: request", b: "🚪 Pod 2: request" },
+  row: "rl:alice:orders", initial: { tokens: "1", passed: "0", lock: null },
+  strategies: [
+    { name: "GET → compute → SET", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET</code> → 1 token" },
+      { lane: "b", text: "<code>GET</code> → 1 token" },
+      { lane: "a", kind: "ok", text: "1 ≥ 1 ✓ → <code>SET tokens 0</code>, allow", set: { tokens: "0", passed: "1" } },
+      { lane: "b", kind: "bad", text: "1 ≥ 1 ✓ <b>(stale read!)</b> → <code>SET tokens 0</code>, allow", set: { tokens: "0", passed: "2 😱" } },
+    ], verdict: "💥 <b>Two requests passed on one token.</b> Under load this is many times the limit. The gap between read and write is the bug. Name it first." },
+    { name: "INCR fixed window", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>INCR rl:alice:orders:10:00</code> → 20 (limit 20) → allow", set: { tokens: "count 20", passed: "1" } },
+      { lane: "b", kind: "ok", text: "<code>INCR</code> → 21 &gt; 20 → deny", set: { tokens: "count 21" } },
+    ], verdict: "✅ Atomic and simple: INCR can't be split. <b>But</b> it's a fixed window, so it leaks 2× at the minute boundary (see race 2), and it can't model bursts + refill." },
+    { name: "WATCH / MULTI / EXEC", tag: "good", steps: [
+      { lane: "a", text: "<code>WATCH key</code>, <code>GET</code> → 1" },
+      { lane: "b", text: "<code>WATCH key</code>, <code>GET</code> → 1" },
+      { lane: "a", kind: "ok", text: "<code>MULTI; SET 0; EXEC</code> → OK, allow", set: { tokens: "0", passed: "1" } },
+      { lane: "b", kind: "bad", text: "<code>EXEC</code> → <b>nil</b>: the key changed since WATCH" },
+      { lane: "b", kind: "retry", text: "Retry: <code>GET</code> → 0 → deny" },
+    ], verdict: "✅ Correct (optimistic locking). You built these exact semantics in <b>GoRedis</b>, so say so. Cost: 3+ round trips, and retries pile up on a busy key, which hurts p99." },
+    { name: "Lua script", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>EVALSHA bucket.lua</code>: refill, 1 ≥ 1, take → 0, ALLOW", set: { tokens: "0", passed: "1", lock: "Pod 1 script running (µs)" } },
+      { lane: "b", kind: "retry", text: "Same script queued: Redis runs <b>one command at a time</b>" },
+      { lane: "b", kind: "ok", text: "Script runs: refill (+0), 0 &lt; 1 → <b>DENY</b>, Retry-After 0.1s", set: { lock: null } },
+    ], verdict: "🏆 Read, refill, check and write in <b>one atomic step, one round trip</b>. No gap for a race. Uses Redis time, so no clock skew. <b>This is the answer to give.</b>" },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Limit: <b>100 per minute</b>. A script sends 100 requests at <b>0:59</b> and 100 more at <b>1:01</b>. Two seconds, 200 requests. What does each algorithm allow?",
+  lanes: { a: "⏰ Burst at 0:59", b: "⏰ Burst at 1:01" },
+  row: "rl:alice:orders", initial: { state: "fresh", allowed: "0" },
+  strategies: [
+    { name: "Fixed window counter", tag: "bad", steps: [
+      { lane: "a", kind: "ok", text: "Window 0:00–0:59: count 0 → 100. All 100 allowed", set: { state: "win 0:xx = 100", allowed: "100" } },
+      { lane: "b", text: "New window 1:00 → <b>counter resets to 0</b>", set: { state: "win 1:xx = 0" } },
+      { lane: "b", kind: "bad", text: "count 0 → 100. All 100 allowed", set: { state: "win 1:xx = 100", allowed: "200 😱" } },
+    ], verdict: "💥 <b>2× the limit in 2 seconds</b>, legally. Exactly when a batch job and peak traffic line up. Never propose it without naming this." },
+    { name: "Sliding log", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "Store 100 timestamps in a sorted set", set: { state: "100 timestamps", allowed: "100" } },
+      { lane: "b", text: "Drop timestamps older than 60s → still 100 in the last minute" },
+      { lane: "b", kind: "ok", text: "100 ≥ 100 → <b>deny all 100</b>", set: { state: "100 timestamps" } },
+    ], verdict: "✅ Exact. <b>But</b> memory grows with every request (one entry each). Right for billing-grade quotas, too heavy for 75K/s." },
+    { name: "Sliding window counter", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "prev = 0, curr = 100 → allowed", set: { state: "prev 0 · curr 100", allowed: "100" } },
+      { lane: "b", text: "1:01 → weighted = 100 × 59/60 + 0 ≈ 98", set: { state: "prev 100 · curr 0" } },
+      { lane: "b", kind: "ok", text: "Only ~2 more allowed, rest denied", set: { state: "prev 100 · curr 2", allowed: "~102" } },
+    ], verdict: "✅ Two counters, O(1) memory, kills most of the edge burst. Slightly approximate. A solid choice for a hard global rate." },
+    { name: "Token bucket", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "Capacity 100, refill 100/min. 100 taken → 0 left", set: { state: "0 tokens", allowed: "100" } },
+      { lane: "b", text: "2s passed × 1.67/s = <b>+3 tokens</b>", set: { state: "3 tokens" } },
+      { lane: "b", kind: "ok", text: "3 allowed, 97 denied with Retry-After", set: { state: "0 tokens", allowed: "103" } },
+    ], verdict: "🏆 <b>At most B at once, at most R per second forever</b>: two dials, product people understand them. One key, O(1). AWS and GCP use it. Pick this for user APIs." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "📍 Where it lives", bad: "In-process only, per node. With 20 nodes the user really gets <b>20 × the limit</b>.", good: "Central Redis. Global and accurate, but a network hop on every request.", great: "<b>Hybrid</b>: local pre-check + Redis truth, synced async. A few % overshoot, hot path stays local. Put each limit next to what it protects (your PhonePe DB bucket)." },
+  { name: "⚛️ The race", bad: "GET, compute, SET. Two pods read \"1 left\" and <b>both pass</b>.", good: "WATCH/MULTI/EXEC with retries. Correct, but more round trips and worse p99.", great: "<b>One Lua script</b>: refill + check + take, atomic, one round trip, Redis time." },
+  { name: "🧯 Limiter down", bad: "Fail-closed everywhere. Your protection layer <b>becomes the outage</b>.", good: "Fail-open everywhere. Fine for search, risky for /pay and /login.", great: "<b>Per-rule fail mode</b>: open for product APIs, closed for money and login. Breaker + local fallback at limit ÷ pods." },
+  { name: "🔥 Hot key", bad: "Add Redis shards. One key lives on <b>one shard</b>, so this does nothing.", good: "Cache the bucket locally for 10 ms on each pod.", great: "<b>Local deny for hot keys</b>, then escalate to the WAF. Past some rate it's an attack, not a rate-limit problem." },
+  { name: "🪃 Telling clients", bad: "Plain 429. Everyone retries at the same second: a <b>retry storm</b>.", good: "429 + Retry-After (tokens needed ÷ refill rate).", great: "Retry-After + <b>client jitter</b> + X-RateLimit-Remaining so good clients slow down before they hit the wall." },
+  { name: "📈 10× traffic", bad: "One bigger Redis. A single box hits ~100K ops/s and every request feels it.", good: "Redis Cluster, sharded by key. No coordination: a user is on one shard.", great: "Shard + <b>local pre-check</b> for the common case. Trade a little accuracy for a lot of latency." },
+]);
+</script>
+</body>
+</html>

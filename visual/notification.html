@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Notification System: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🔔 Notification System</div>
+  <a class="notes" href="notification-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Alice's OTP lands in 2 seconds.<br>Even during a 10M-user Diwali blast.</h1>
+  <p>Sending a message is easy. The interview is about <b>priority isolation</b>, <b>no duplicates</b> and <b>providers that go down</b>.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>priority isolation + idempotency + failover</b></span><span class="pill">🧭 pairs with: rate-limiter · payments-upi</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Other services hand us a message; we get it to the user on the right channel, once, fast if it matters."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="📨">Send via push, SMS, email</li><li data-i="🏷️">Two tiers: transactional (OTP, receipt) and marketing</li><li data-i="⚙️">User preferences + opt-out</li><li data-i="🧩">Templates per type and language</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡"><b>OTP in &lt; 5s</b>, even during a campaign</li><li data-i="🛡️"><b>No duplicates</b> (effectively-once)</li><li data-i="🔁">Never silently lose a transactional message</li><li data-i="🌊">Absorb 10× bursts</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="📅">Scheduling and digests (v2)</li><li data-i="🧪">A/B tests, quiet hours (v2)</li><li data-i="📥">In-app inbox UI</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Are all messages equal?</div><div class="b"><b>No.</b> Transactional must never wait behind marketing. That one answer shapes the design.</div></div></div>
+    <div class="flip"><div><div class="f">Duplicate or missing: which is worse?</div><div class="b">A double push is embarrassing. A <b>missing OTP is an incident</b>. So at-least-once + dedupe.</div></div></div>
+    <div class="flip"><div><div class="f">Do we own the delivery pipes?</div><div class="b">No. FCM, APNs, SES, MSG91 have hard rate limits and go down. Treat them as weather.</div></div></div>
+    <div class="flip"><div><div class="f">How long do we keep history?</div><div class="b">7–30 days hot for tracking and support. Not years.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the burst, not the average</h2>
+  <p class="sub">Drag the sliders. The daily average is easy. The red cards are the campaign wall hitting a provider limit.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    A campaign dumps <b>~17K messages/s</b> for 10 minutes, but the SMS provider takes only ~2K/s. You can't send faster than the provider. So the queue must hold the burst, a <b>token bucket</b> paces it, and OTPs need <b>their own lane</b>.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: what to pick, why, and the tables</h2>
+  <p class="sub">Three Postgres tables (who wants what, how it looks, what we sent), two Redis keys (dedupe, pacing) and the Kafka topics. <b>One row per notification is the truth; queues and pushes are just transport.</b></p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/notification.html" title="notification architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/notification.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one OTP, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what is in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two copies, one SMS</h2>
+  <p class="sub">At-least-once means copies happen. Step through and watch the row. Only the SQL changes.</p>
+  <span class="k">Race 1: the same event arrives at two API pods</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: Kafka hands the same message to two workers</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🛤️</span><b>Topic per channel × priority</b>, own worker pool each. A blast can't touch an OTP.</div>
+    <div><span>🔑</span><b>Dedupe key (user, type, entity)</b>: Redis <code>SET NX</code> for speed, <code>UNIQUE</code> in Postgres for truth.</div>
+    <div><span>🎟️</span><b>Claim before send</b>: <code>UPDATE … WHERE status='QUEUED'</code>. One worker wins.</div>
+    <div><span>🪣</span><b>Token bucket per provider</b> paces calls; marketing slow-leaks over hours.</div>
+    <div><span>🔀</span><b>Retry + circuit breaker + second provider</b>. DLQ + alert when all fail.</div>
+    <div><span>📊</span><b>Receipts async</b>, status only moves forward. Prefs checked at send time.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Channel times priority queues, so a marketing blast can never delay an OTP. At-least-once delivery with a dedupe key: Redis SETNX like we do at PhonePe, and a unique constraint as the wall. Workers claim a row before sending. Providers are weather: token buckets, circuit breakers, failover, and a DLQ that pages someone. It's effectively-once, not exactly-once, across an external API."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "users", label: "Users", min: 50e6, max: 500e6, step: 10e6, value: 200e6, fmt },
+    { id: "per", label: "Notifications per user / day", min: 1, max: 20, step: 1, value: 5 },
+    { id: "camp", label: "One campaign's recipients", min: 1e6, max: 50e6, step: 1e6, value: 10e6, fmt },
+    { id: "win", label: "Campaign enqueued within (minutes)", min: 1, max: 60, step: 1, value: 10, fmt: x => x + " min" },
+    { id: "lim", label: "SMS provider limit (msgs/s)", min: 500, max: 10000, step: 500, value: 2000, fmt },
+  ],
+  compute: v => {
+    const day = v.users * v.per, avg = day / 86400, burst = v.camp / (v.win * 60), drain = v.camp / v.lim / 3600;
+    return [
+      { v: fmt(day), l: "notifications / day" },
+      { v: fmt(avg) + "/s", l: "average send rate", h: "easy" },
+      { v: fmt(burst) + "/s", l: "campaign burst", h: "Kafka absorbs this fine", pct: burst / 500, hot: burst > 20000 },
+      { v: fmt(burst / v.lim) + "×", l: "burst vs provider limit", h: burst > v.lim ? "🔥 can't send this fast: queue + token bucket" : "fits the provider", pct: burst / v.lim * 10, hot: burst > v.lim },
+      { v: drain.toFixed(1) + " h", l: "time to drain campaign", h: "slow-leak marketing; OTPs need their own lane", hot: drain > 1 },
+      { v: bytes(day * 500 * 3), l: "status writes / day", h: "~3 receipts per message, async" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "PostgreSQL", verdict: "yes", tag: "PICK", why: "Preferences, templates and one row per notification. Needs <code>UNIQUE(dedup_key)</code> and conditional updates for claiming. Partition the big table by day and drop old partitions." },
+    { name: "Cassandra", verdict: "side", tag: "ALSO OK FOR HISTORY", why: "If history grows past what Postgres handles comfortably (500GB/day), move the notification log here with a TTL. Keep prefs in Postgres." },
+    { name: "Kafka", verdict: "side", tag: "THE QUEUES", why: "One topic per channel × priority. Absorbs bursts, replays after a worker crash, and lag per topic is your pressure gauge." },
+    { name: "Redis", verdict: "side", tag: "DEDUPE + PACING", why: "<code>SET dedup:K NX EX</code> bounces repeats in ~1ms. Token buckets per provider. Losing it is slower, not wrong." },
+    { name: "DB table as job queue", verdict: "no", tag: "NO", why: "Polling a table at 17K/s burst is a lock convoy. No per-tier isolation, no replay." },
+    { name: "One shared queue", verdict: "no", tag: "NO", why: "A 10M campaign sits in front of every OTP. Minutes of delay = users locked out." },
+  ],
+  tables: [
+    { name: "user_prefs", store: "PG", short: "what each user allows", purpose: "One row per user and channel. Checked <b>at send time</b>, not just at enqueue, so an opt-out works within seconds.",
+      cols: [["user_id", "BIGINT", "", "PK"], ["channel", "ENUM", "push · sms · email", "PK"], ["marketing_ok", "BOOL", "legal opt-out lives here"], ["destination", "TEXT", "phone / email / device tokens"], ["updated_at", "TIMESTAMPTZ", ""]],
+      rows: [["user_id", "channel", "marketing_ok", "destination"], ["alice", "sms", "false", "+91 98xxx"], ["alice", "push", "true", "fcm:tk_81"]],
+      note: "Transactional messages (OTP, receipts) ignore <code>marketing_ok</code>. That split is a legal one, not just product." },
+    { name: "templates", store: "PG", short: "how a message looks", purpose: "Versioned text per type and language. Services send data, we render, so wording changes need no deploy.",
+      cols: [["template_id", "TEXT", "OTP_LOGIN", "PK"], ["version", "INT", "", "PK"], ["locale", "TEXT", "en · hi", "PK"], ["tier", "ENUM", "transactional · marketing"], ["body", "TEXT", "{{otp}} is your login OTP"]],
+      rows: [["template_id", "version", "locale", "tier"], ["OTP_LOGIN", "3", "en", "transactional"], ["DIWALI_PROMO", "1", "hi", "marketing"]],
+      note: "Tiny and read-heavy. Cache it in each API pod for a minute." },
+    { name: "notifications", store: "PG", short: "one row per message", purpose: "The truth for each message: its dedupe key, its status, which provider took it. Workers claim it before sending.",
+      cols: [["id", "BIGSERIAL", "", "PK"], ["dedup_key", "TEXT", "otp:alice:login_9f2", "UNIQUE"], ["user_id", "BIGINT", "", "FK"], ["channel / tier", "ENUM", "sms / transactional"], ["status", "ENUM", "QUEUED → SENDING → SENT → DELIVERED | FAILED", "CHECK"], ["provider_msg_id", "TEXT NULL", "msg91:ab12"], ["created_at", "TIMESTAMPTZ", ""]],
+      rows: [["dedup_key", "status", "provider"], ["otp:alice:login_9f2", "DELIVERED", "msg91"], ["promo:bob:diwali", "QUEUED", ""]],
+      note: "Partition by day, drop after 30 days. Index <code>(status, created_at)</code> lets a sweeper find rows stuck in QUEUED or SENDING." },
+    { name: "dedup:{K}", store: "Redis", short: "fast repeat bounce", purpose: "<code>SET dedup:K 1 NX EX 600</code>. A repeat of the same event inside 10 minutes is dropped in ~1ms.",
+      cols: [["key", "dedup:otp:alice:login_9f2", ""], ["value", "1", ""], ["TTL", "10 min (OTP) / 24h (receipts)", "longer than the caller's retry window"]],
+      note: "Same SETNX + TTL pattern as our GoRedis locks at PhonePe. If Redis forgets, <code>UNIQUE(dedup_key)</code> still blocks it." },
+    { name: "bucket:{provider}:{tier}", store: "Redis", short: "pace the provider", purpose: "A token bucket per provider and tier. Capacity = the provider's burst limit, refill = its sustained rate. No token, no call.",
+      cols: [["tokens", "INT", "8"], ["refill", "per second", "2000/s for MSG91"], ["last_refill", "ms timestamp", "updated in one Lua script"]],
+      note: "Separate buckets for OTP and promo, so a campaign can't eat the OTP budget." },
+    { name: "sms.otp · sms.promo · push.* · email.*", store: "Kafka", short: "channel × priority topics", purpose: "Each topic has its own consumer group and worker pool. Partitioned by user_id, so one user's messages stay in order.",
+      cols: [["key", "user_id", ""], ["value", "{notification_id, rendered body}", ""], ["retention", "3 days", "replay after a bad deploy"]],
+      note: "A DLQ topic per channel catches messages that failed every retry. Its consumer pages on-call." },
+  ],
+});
+
+/* ───── journey ───── */
+const S = "⚡ Redis", P = "🗄️ Postgres", K = "📮 Kafka", B = "🪣 Token bucket", PH = "📱 Alice's phone";
+SD.journey(document.getElementById("journey"), {
+  key: "notification",
+  hops: [
+    { id: "src", icon: "🔐", name: "Auth Svc", sub: "asks for an OTP", type: "client", about: {
+        what: "Any service that wants to notify someone. Here the login service asks us to SMS Alice an OTP. It sends a <b>dedupe key</b> built from (user, type, entity).",
+        why: "The caller knows what \"the same message\" means. Its own Kafka is at-least-once, so it <b>will</b> send repeats.",
+        fails: "It crashes or times out before our reply. It retries with the same key, and dedupe swallows the repeat.",
+        analogy: "A customer handing a letter to the post office with a tracking number already printed on it." } },
+    { id: "api", icon: "⚙️", name: "Notification API", sub: "prefs · template", type: "service", about: {
+        what: "Checks the caller, picks the tier (transactional or marketing), reads prefs, renders the template and puts the message on the right topic.",
+        why: "One front door so every team gets dedupe, opt-out and templates for free instead of rebuilding them.",
+        fails: "Stateless pods behind a load balancer. One dying is invisible; the caller retries with the same key.",
+        analogy: "The post office counter: checks the address, stamps the class (express or bulk), drops it in the right bin." } },
+    { id: "redis", icon: "⚡", name: "Redis", sub: "dedupe · buckets", type: "cache", about: {
+        what: "Holds <code>dedup:K</code> with a short TTL so repeats bounce in ~1ms.",
+        why: "Speed. Most repeats never reach Postgres.",
+        fails: "Skip it. <code>UNIQUE(dedup_key)</code> in Postgres still blocks the repeat. Slower, never wrong.",
+        analogy: "A sticky note on the counter: \"already got this one\". The real record is in the filing cabinet." } },
+    { id: "db", icon: "🗄️", name: "Postgres", sub: "prefs · records", type: "db", about: {
+        what: "Prefs, templates and one <code>notifications</code> row per message with its status.",
+        why: "The row is the truth. Workers claim it, receipts update it, support reads it.",
+        fails: "Replica promoted in ~20s. The API returns 503, the caller retries with the same key.",
+        analogy: "The post office logbook: every letter, where it went, whether it arrived." } },
+    { id: "kafka", icon: "📮", name: "Kafka topics", sub: "channel × priority", type: "queue", about: {
+        what: "One topic per channel and tier: <code>sms.otp</code>, <code>sms.promo</code>, <code>push.promo</code>… each with its own workers.",
+        why: "<b>Isolation.</b> A 10M campaign fills <code>sms.promo</code>; <code>sms.otp</code> stays empty and fast. Kafka also replays after a crash.",
+        fails: "Rows stay QUEUED in Postgres. A sweeper republishes anything QUEUED longer than 10s once Kafka is back.",
+        analogy: "Separate lanes on a highway. A truck jam in the slow lane never blocks the ambulance lane." } },
+    { id: "workers", icon: "👷", name: "Workers", sub: "claim · send", type: "workers", about: {
+        what: "One pool per topic. A worker re-checks prefs, <b>claims the row</b> (QUEUED → SENDING), takes a token, calls the provider, records SENT, commits the offset.",
+        why: "Claiming first means two workers holding the same message can't both send it.",
+        fails: "Crash → Kafka gives the message to another worker. It sees SENT and skips it.",
+        analogy: "Postmen who sign the logbook before leaving with a letter, so no one else takes it." } },
+    { id: "bucket", icon: "🪣", name: "Token bucket", sub: "per provider", type: "special", about: {
+        what: "A Redis bucket per provider and tier. Each send takes a token; tokens refill at the provider's allowed rate.",
+        why: "Providers have hard limits and a sender reputation. Hammering them gets you 429s or blocked. Pace yourself.",
+        fails: "Empty bucket: the worker waits for a refill. Nothing is lost; the message stays in Kafka.",
+        analogy: "A turnstile that lets one person through per tick, no matter how big the crowd." } },
+    { id: "prov", icon: "📡", name: "Providers", sub: "MSG91 · Twilio · FCM", type: "special", about: {
+        what: "The outside pipes: MSG91 and Twilio for SMS, FCM and APNs for push, SES for email.",
+        why: "We don't own phone networks. We own the retries, the failover and the pacing.",
+        fails: "Retry ×3 with backoff + jitter, then the circuit breaker opens and we fail over to the second provider in seconds.",
+        analogy: "Two courier companies. If one is on strike, hand the parcel to the other." } },
+    { id: "phone", icon: "📱", name: "Alice's phone", sub: "gets the SMS", type: "client", about: {
+        what: "Receives the SMS or push. The push payload carries the dedupe key so the app can collapse duplicates.",
+        why: "The last line of defense against a double send is on the device.",
+        fails: "Phone off or no signal. The carrier stores the SMS and delivers it when the phone is back.",
+        analogy: "The letterbox. If you're away, the letter waits." } },
+    { id: "track", icon: "📊", name: "Status + DLQ", sub: "receipts · alerts", type: "workers", about: {
+        what: "Provider webhooks (delivered, opened) go through a Kafka stream and update status in batches. Messages that failed every retry land in a DLQ.",
+        why: "Receipts are many tiny writes; doing them inline would slow sending. And a failed OTP <b>must</b> be visible to a human.",
+        fails: "Batch job, just runs again. Duplicate or late receipts are harmless because status only moves forward.",
+        analogy: "Delivery confirmations filed at the end of the day, plus a red tray for undeliverable letters." } },
+  ],
+  initial: {
+    [S + " › dedup:K"]: "empty",
+    [P + " › prefs.alice"]: "sms ✓ · promos opted out",
+    [P + " › notifications[K]"]: "none",
+    [K + " › sms.otp lag"]: "0",
+    [K + " › promo topics lag"]: "0",
+    [B + " › MSG91 OTP tokens"]: "8/8",
+    [PH + " › SMS inbox"]: "empty",
+  },
+  happy: [
+    /*0*/ { hop: "src", text: "Alice logs in. Auth asks for an SMS OTP <b>4821</b>, tier transactional, key <code>K = otp:alice:login_9f2</code>." },
+    /*1*/ { hop: "api", text: "API checks the caller and picks the lane: <b>SMS, transactional</b>." },
+    /*2*/ { hop: "redis", text: "<code>SET dedup:K 1 NX EX 600</code> → OK. First time we've seen this one.", set: { [S + " › dedup:K"]: "seen (10 min)" } },
+    /*3*/ { hop: "db", text: "Prefs: SMS allowed (OTPs ignore the promo opt-out). <code>INSERT notifications(dedup_key=K, QUEUED)</code>.", set: { [P + " › notifications[K]"]: "QUEUED" } },
+    /*4*/ { hop: "api", text: "Render template <code>OTP_LOGIN v3</code>: \"4821 is your PhonePe login OTP\"." },
+    /*5*/ { hop: "kafka", text: "Publish to <code>sms.otp</code>, keyed by user. API replies <b>202 Accepted</b> to Auth.", set: { [K + " › sms.otp lag"]: "1" } },
+    /*6*/ { hop: "workers", text: "An OTP worker picks it up, re-checks prefs, and <b>claims</b> it: <code>UPDATE … SET status='SENDING' WHERE status='QUEUED'</code> → 1 row.", set: { [P + " › notifications[K]"]: "SENDING" } },
+    /*7*/ { hop: "bucket", text: "Take one token from the MSG91 OTP bucket.", set: { [B + " › MSG91 OTP tokens"]: "7/8" } },
+    /*8*/ { hop: "prov", text: "MSG91 accepts and returns <code>msg91:ab12</code>. Worker records <b>SENT</b> right away.", set: { [P + " › notifications[K]"]: "SENT (msg91:ab12)" } },
+    /*9*/ { hop: "workers", text: "Only now commit the Kafka offset.", set: { [K + " › sms.otp lag"]: "0" } },
+    /*10*/{ hop: "phone", text: "Alice's phone buzzes: <b>4821</b>. About 2s after she tapped Login.", set: { [PH + " › SMS inbox"]: "4821 is your OTP" } },
+    /*11*/{ hop: "track", text: "MSG91 calls our webhook: DELIVERED. It flows through a status stream and updates the row in a batch.", set: { [P + " › notifications[K]"]: "DELIVERED" } },
+    /*12*/{ hop: "track", text: "Nothing on the OTP's path waited for receipts. ✓ <b>One OTP, one SMS, 2 seconds.</b>" },
+  ],
+  failures: [
+    { id: "dup", hop: "src", title: "Caller sends it twice", at: 2, resume: 3, steps: [
+      { hop: "src", kind: "bad", text: "Auth's own consumer retried, so the <b>same event with the same K</b> arrives twice. The first copy already set the key.", set: { [S + " › dedup:K"]: "seen (10 min)" } },
+      { hop: "redis", kind: "fix", text: "Second copy: <code>SET … NX</code> fails → reply <b>200 \"already accepted\"</b>. No second SMS." },
+      { hop: "api", kind: "info", text: "The first copy carries on ↓" },
+    ]},
+    { id: "optout", hop: "api", title: "Promo to an opted-out user", at: 3, steps: [
+      { hop: "db", kind: "bad", text: "Same pipeline, but this time it's the <b>Diwali promo</b>, and prefs say Alice opted out of promos yesterday." },
+      { hop: "api", kind: "fix", text: "Drop it and record why. No send, no complaint, no legal trouble.", set: { [P + " › notifications[K]"]: "SUPPRESSED (opted out)" } },
+      { hop: "workers", kind: "info", text: "Workers check prefs <b>again at send time</b>, so an opt-out that lands while a promo is queued still works." },
+    ]},
+    { id: "redisdown", hop: "redis", title: "Redis dies", at: 2, resume: 4, steps: [
+      { hop: "redis", kind: "bad", text: "Redis is failing over. <code>SET NX</code> errors.", set: { "down:redis": true, [S + " › dedup:K"]: "unreachable" } },
+      { hop: "api", kind: "info", text: "Don't fail the OTP. Redis is the fast path, not the guarantee." },
+      { hop: "db", kind: "fix", text: "<code>INSERT … dedup_key=K</code>. <b>UNIQUE(dedup_key)</b> would reject a repeat here.", set: { [P + " › notifications[K]"]: "QUEUED" } },
+      { hop: "redis", kind: "info", text: "Redis is back. The key gets set on the next write ↓", set: { "down:redis": false, [S + " › dedup:K"]: "seen (10 min)" } },
+    ]},
+    { id: "dbdown", hop: "db", title: "Postgres fails over", at: 3, resume: 4, steps: [
+      { hop: "db", kind: "bad", text: "The primary dies. The insert rolls back: no row.", set: { "down:db": true } },
+      { hop: "redis", kind: "info", text: "API deletes <code>dedup:K</code>, or the retry would be bounced as a duplicate of a message that was never saved.", set: { [S + " › dedup:K"]: "empty" } },
+      { hop: "src", kind: "retry", text: "503 → Auth retries with the <b>same K</b> after 0.5s, 1s, 2s (plus jitter)." },
+      { hop: "redis", kind: "retry", text: "<code>SET NX</code> → OK again.", set: { [S + " › dedup:K"]: "seen (10 min)", "down:db": false } },
+      { hop: "db", kind: "fix", text: "New primary is up (~20s). Row inserted.", set: { [P + " › notifications[K]"]: "QUEUED" } },
+    ]},
+    { id: "kafkadown", hop: "kafka", title: "Kafka down", at: 5, resume: 6, steps: [
+      { hop: "kafka", kind: "bad", text: "Publish fails. Kafka brokers unreachable.", set: { "down:kafka": true } },
+      { hop: "db", kind: "info", text: "The row is safely <b>QUEUED</b> in Postgres, so API still replies 202." },
+      { hop: "kafka", kind: "retry", text: "A sweeper scans <code>status='QUEUED' AND created_at &lt; now()-10s</code> every few seconds and retries the publish." },
+      { hop: "kafka", kind: "fix", text: "Kafka back. Sweeper publishes. The OTP is a few seconds late, not lost.", set: { "down:kafka": false, [K + " › sms.otp lag"]: "1" } },
+    ]},
+    { id: "flood", hop: "kafka", title: "10M Diwali blast at the same moment", at: 5, resume: 5, steps: [
+      { hop: "kafka", kind: "bad", text: "Marketing just enqueued <b>10M promos</b>. With one shared queue, Alice's OTP would wait an hour.", set: { [K + " › promo topics lag"]: "10M" } },
+      { hop: "kafka", kind: "info", text: "But the OTP goes to <code>sms.otp</code>: a <b>separate topic with separate workers</b> and its own token bucket." },
+      { hop: "workers", kind: "fix", text: "Promo workers slow-leak at the provider pace over hours. Nobody notices a late promo. The OTP lane is untouched ↓", set: { [K + " › promo topics lag"]: "10M (draining)" } },
+    ]},
+    { id: "crash", hop: "workers", title: "Worker dies after sending", at: 9, resume: 10, steps: [
+      { hop: "workers", kind: "bad", text: "The worker crashes <b>after</b> MSG91 accepted and SENT was saved, but <b>before</b> the offset commit.", set: { "down:workers": true } },
+      { hop: "kafka", kind: "retry", text: "Kafka rebalances and gives the same message to worker 2." },
+      { hop: "workers", kind: "fix", text: "Worker 2 tries to claim: <code>WHERE status='QUEUED'</code> → 0 rows (it's SENT). Skip, commit offset. <b>No second SMS.</b>", set: { "down:workers": false, [K + " › sms.otp lag"]: "0" } },
+      { hop: "workers", kind: "info", text: "Honest gap: a crash between the provider call and saving SENT can send twice. That's why we say <b>effectively-once</b>." },
+    ]},
+    { id: "bucket", hop: "bucket", title: "Bucket empty (login spike)", at: 7, resume: 8, steps: [
+      { hop: "bucket", kind: "bad", text: "An IPL ad drove a login spike. The OTP bucket is at <b>0/8</b>.", set: { [B + " › MSG91 OTP tokens"]: "0/8" } },
+      { hop: "workers", kind: "retry", text: "The worker waits ~100ms for a refill instead of calling MSG91 anyway (that gets 429s and hurts our sender reputation)." },
+      { hop: "bucket", kind: "fix", text: "Refilled. Take one token.", set: { [B + " › MSG91 OTP tokens"]: "7/8" } },
+    ]},
+    { id: "provdown", hop: "prov", title: "SMS provider down", at: 8, resume: 9, steps: [
+      { hop: "prov", kind: "bad", text: "MSG91 returns 5xx errors.", set: { "down:prov": true } },
+      { hop: "workers", kind: "retry", text: "Retry ×3 with backoff + jitter: 200ms, 400ms, 800ms. Still failing." },
+      { hop: "workers", kind: "info", text: "Circuit breaker for MSG91 opens: no more calls for 30s, then one test call." },
+      { hop: "prov", kind: "fix", text: "Fail over to <b>Twilio</b>. Accepted. A bit slower, not silent.", set: { "down:prov": false, [P + " › notifications[K]"]: "SENT (twilio:x9)" } },
+    ]},
+    { id: "alldead", hop: "track", title: "Every provider fails", at: 8, steps: [
+      { hop: "prov", kind: "bad", text: "MSG91 and Twilio are both down for 20 minutes.", set: { "down:prov": true } },
+      { hop: "workers", kind: "retry", text: "All retries on both providers fail." },
+      { hop: "track", kind: "fix", text: "Message goes to the <b>DLQ</b> and on-call is paged. A missing OTP must never be silent.", set: { [P + " › notifications[K]"]: "FAILED (in DLQ)", [K + " › sms.otp lag"]: "0" } },
+      { hop: "phone", kind: "info", text: "The app offers \"Get OTP on a call\" or email, a different channel." },
+      { hop: "track", kind: "fix", text: "Providers recover. The DLQ reaper replays only messages still valid; this OTP expired, so it's dropped.", set: { "down:prov": false, [P + " › notifications[K]"]: "EXPIRED (alerted)" } },
+    ]},
+    { id: "phoneoff", hop: "phone", title: "Alice's phone has no signal", at: 10, resume: 11, steps: [
+      { hop: "phone", kind: "bad", text: "Alice is in a lift. No signal.", set: { "down:phone": true } },
+      { hop: "prov", kind: "info", text: "The carrier stores the SMS. The receipt says \"pending\". Nothing to do on our side." },
+      { hop: "phone", kind: "fix", text: "Signal back 40s later. SMS delivered. (If the OTP's 10 min ran out, \"Resend\" is a <b>new</b> key.)", set: { "down:phone": false, [PH + " › SMS inbox"]: "4821 is your OTP" } },
+    ]},
+    { id: "webhook", hop: "track", title: "Receipts twice, out of order", at: 11, resume: 12, steps: [
+      { hop: "track", kind: "bad", text: "MSG91 sends DELIVERED, then a late SENT, then DELIVERED again." },
+      { hop: "db", kind: "fix", text: "Status <b>only moves forward</b>: <code>UPDATE … WHERE rank(new) &gt; rank(status)</code>. The late SENT changes nothing; the repeat is a no-op.", set: { [P + " › notifications[K]"]: "DELIVERED" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Auth retried, so <b>the same OTP request (same K)</b> hits two API pods at the same instant.",
+  lanes: { a: "⚙️ Pod 1: K", b: "⚙️ Pod 2: K again" },
+  row: "notifications WHERE dedup_key = K", initial: { rows: "0", "SMS sent": "0", owner: null },
+  strategies: [
+    { name: "Check, then insert", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT … WHERE dedup_key = K</code> → none" },
+      { lane: "b", text: "<code>SELECT … WHERE dedup_key = K</code> → none" },
+      { lane: "a", text: "<code>INSERT</code> + publish", set: { rows: "1", "SMS sent": "1" } },
+      { lane: "b", kind: "bad", text: "<code>INSERT</code> + publish again", set: { rows: "2", "SMS sent": "2 😱" } },
+    ], verdict: "💥 Two SMS. There's a gap between the check and the insert, and both pods slipped through." },
+    { name: "Redis SET NX", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET dedup:K NX</code> → OK", set: { owner: "Pod 1" } },
+      { lane: "b", kind: "ok", text: "<code>SET dedup:K NX</code> → nil → 200 \"already accepted\"" },
+      { lane: "a", kind: "ok", text: "INSERT + publish", set: { rows: "1", "SMS sent": "1" } },
+    ], verdict: "✅ Fast (~1ms). But a Redis failover can lose the key between the two requests. Good, not the guarantee." },
+    { name: "SET NX + UNIQUE", tag: "great", steps: [
+      { lane: "a", text: "Redis mid-failover: SET NX skipped" },
+      { lane: "b", text: "Redis mid-failover: SET NX skipped" },
+      { lane: "a", kind: "ok", text: "<code>INSERT (dedup_key = K)</code> → ✓, publish", set: { rows: "1", "SMS sent": "1", owner: "Pod 1" } },
+      { lane: "b", kind: "ok", text: "<code>INSERT</code> → <b>unique violation</b> → 200 \"already accepted\"" },
+    ], verdict: "🏆 Redis for speed, the unique constraint for truth. Either one alone still blocks the copy." },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "A worker was slow, Kafka rebalanced, and now <b>two workers hold the same OTP message</b>.",
+  lanes: { a: "👷 Worker 1", b: "👷 Worker 2" },
+  row: "notifications[K]", initial: { status: "QUEUED", "SMS sent": "0", owner: null },
+  strategies: [
+    { name: "Just send", tag: "bad", steps: [
+      { lane: "a", text: "Call MSG91", set: { "SMS sent": "1" } },
+      { lane: "b", kind: "bad", text: "Call MSG91", set: { "SMS sent": "2 😱" } },
+      { lane: "a", text: "status = SENT", set: { status: "SENT" } },
+      { lane: "b", text: "status = SENT" },
+    ], verdict: "💥 Alice gets two OTPs. Kafka is at-least-once; you must expect this." },
+    { name: "Read status, then send", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT status</code> → QUEUED" },
+      { lane: "b", text: "<code>SELECT status</code> → QUEUED" },
+      { lane: "a", text: "Send", set: { "SMS sent": "1", status: "SENT" } },
+      { lane: "b", kind: "bad", text: "Send (stale read)", set: { "SMS sent": "2 😱" } },
+    ], verdict: "💥 Same bug, smaller window. Check-then-act always has a gap." },
+    { name: "Redis lease", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>SET lease:K w1 NX EX 30</code> → OK", set: { owner: "w1 (lease)" } },
+      { lane: "b", kind: "retry", text: "<code>SET lease:K … NX</code> → nil, skip" },
+      { lane: "a", kind: "ok", text: "Send, status = SENT", set: { "SMS sent": "1", status: "SENT" } },
+    ], verdict: "✅ Works most of the time. But if worker 1 pauses past 30s (GC, slow provider), the lease expires and worker 2 sends too." },
+    { name: "Conditional UPDATE claim", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET status='SENDING', owner='w1' WHERE id=K AND status='QUEUED'</code> → <b>1 row</b>", set: { status: "SENDING", owner: "w1" } },
+      { lane: "b", kind: "ok", text: "Same statement → <b>0 rows</b>. Someone owns it. Commit offset, skip." },
+      { lane: "a", kind: "ok", text: "Token, send, <code>status='SENT'</code>", set: { "SMS sent": "1", status: "SENT" } },
+    ], verdict: "🏆 Check and claim in one statement. A sweeper resets rows stuck in SENDING for 2+ min, after asking the provider whether it was sent." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🛤️ Priority isolation", bad: "One queue for everything. A 10M campaign makes <b>OTPs wait an hour</b>.", good: "Priority field in one queue. Workers still get stuck behind slow promo sends.", great: "<b>Topic per channel × tier, own worker pool and token bucket each.</b> A blast physically can't reach the OTP lane." },
+  { name: "🔑 Duplicates", bad: "Trust the caller to send once. Their Kafka is at-least-once, so <b>it won't</b>.", good: "Redis <code>SET NX</code> on (user, type, entity) with a TTL.", great: "SET NX for speed + <b>UNIQUE(dedup_key)</b> + claim-before-send + client collapse by key. Effectively-once." },
+  { name: "📡 Provider outages", bad: "One SMS provider, retry forever. Outage = <b>silence</b>.", good: "Retries with backoff and jitter. Helps blips, not outages.", great: "<b>Circuit breaker + second provider</b> per channel, DLQ + page when all fail." },
+  { name: "🪣 Provider limits", bad: "Send as fast as workers can. 429s, then the provider <b>throttles your sender ID</b>.", good: "Fixed sleep between calls. Wastes capacity when quiet.", great: "<b>Token bucket per provider and tier</b> in Redis. Promo slow-leaks over hours." },
+  { name: "📊 Receipts", bad: "Synchronous row update per webhook. <b>Receipts slow down sending.</b>", good: "Async queue, update per event.", great: "Stream → <b>batched updates</b>, status only moves forward, 30-day partitions." },
+  { name: "🚫 Opt-out", bad: "Check prefs only at enqueue. A queued promo still goes out after opt-out.", good: "Check at send time too.", great: "Send-time check + <b>transactional vs marketing</b> split, which is a legal line (TCPA/GDPR-style)." },
+]);
+</script>
+</body>
+</html>

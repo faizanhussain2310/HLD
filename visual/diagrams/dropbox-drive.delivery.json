@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "de100f20-ed09-4518-9b3a-83446117c918",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-dropbox-drive-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/dropbox-drive.html",
+  "specification": {
+    "sha256": "d3edc9ab21229862a0f21c5912176ae66ae5b929b53ff1fce3a481194d3d20e0",
+    "bytes": 5398
+  },
+  "artifact": {
+    "sha256": "d7a5e044f0b92b01484827c612d77882c1a7e05b03bb29183af006b87ce29a63",
+    "bytes": 831877
+  }
+}

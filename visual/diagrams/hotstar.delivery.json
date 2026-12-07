@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "f7f2d3a0-38ee-49ef-a693-dc740202ab97",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-hotstar-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/hotstar.html",
+  "specification": {
+    "sha256": "664d991091a4a092408f5dc7d2717b1950eca0e93b90769c703afd1d407cd5d8",
+    "bytes": 6470
+  },
+  "artifact": {
+    "sha256": "7fb61ac669c7bca1fc69847e0cf7069fac799dcbec0b28eb97e6a208a65c7fbc",
+    "bytes": 831722
+  }
+}

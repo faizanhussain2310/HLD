@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0ed956fe-25cc-48cf-87c8-5df1362409ff",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-web-crawler-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/web-crawler.html",
+  "specification": {
+    "sha256": "360d61524317505e90bbf06276f1749841963dbae4710b1e7fd381fd10f72fc2",
+    "bytes": 7909
+  },
+  "artifact": {
+    "sha256": "611f2e5084390e18ba360ca8161a52812058ea641244490ff9ec9aaebca426f4",
+    "bytes": 831029
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ef67bbaa-519a-4896-98aa-020cec6a837f",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/.archify/architecture-uber-20261105-053759/candidate.json",
+  "output": "/Users/faizan.hussain/Documents/PersonalProjects/Backend/AIAgent/system-design-prep/visual/diagrams/uber.html",
+  "specification": {
+    "sha256": "1eafb2c5b32dd4f52966395f0787e0c5e8af687dcebaf9243ab71ec7d98aa306",
+    "bytes": 6820
+  },
+  "artifact": {
+    "sha256": "1d06905966d0219aeadbd27429b3427a09b159e6ecfc5c3d6ebc2847b3a30500",
+    "bytes": 832586
+  }
+}

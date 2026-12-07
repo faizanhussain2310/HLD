@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zoom: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">🎥 Zoom</div>
+  <a class="notes" href="zoom-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Alice joins Bob's call.<br>Her voice reaches him in 150ms.</h1>
+  <p>Not request and response. Live streams both ways between N people. The round is won by picking <b>SFU over mesh and MCU</b>, and splitting a tiny control plane from a huge media plane.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>media topology + latency budget</b></span><span class="pill">🧭 pairs with: hotstar · whatsapp</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: the numbers define the design</h2>
+  <p class="sub">Say it in one line: <i>"Small groups talk and see each other live, with no awkward delay."</i> Then ask.</p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="📅">Create meeting, join by link</li><li data-i="👥">Up to 50 people, audio + video</li><li data-i="🖥️">Screen share, mute</li><li data-i="⏺️">Recording (v2, off the live path)</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="⚡"><b>Audio &lt; 150ms</b> mouth to ear</li><li data-i="🎙️"><b>Audio beats video</b>: drop video first</li><li data-i="📉">Works on bad mobile data</li><li data-i="📈">1M meetings at once</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="📺">Broadcast to millions (that's Hotstar: HLS + CDN)</li><li data-i="💬">Chat history</li><li data-i="🔐">Full E2E encryption (v2 probe)</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">How big is a meeting?</div><div class="b">Most are 2–10. Cap at 50 for v1. 300+ needs SFUs chained across nodes.</div></div></div>
+    <div class="flip"><div><div class="f">How much delay is OK?</div><div class="b"><b>150ms audio.</b> Past ~300ms people talk over each other. No time to resend lost packets.</div></div></div>
+    <div class="flip"><div><div class="f">Bad network: drop the call or degrade?</div><div class="b"><b>Degrade per person</b>: lower video, then audio only. Never drop the whole meeting.</div></div></div>
+    <div class="flip"><div><div class="f">What's the peak shape?</div><div class="b">Office hours: 9am and 6pm peaks. Not Hotstar's one-big-match spike.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: uplink is the scarce thing</h2>
+  <p class="sub">Drag the sliders. Fleet bandwidth is huge but splits cleanly by meeting. The red cards are what decide the topology.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    <b>Mesh uplink per phone.</b> 10 people on mesh means each phone uploads 9 streams, about 22 Mbps up. No mobile network does that. An SFU takes <b>one</b> uplink and multiplies on the <b>downlink</b>, the direction that has spare capacity.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: tiny control plane, no media in any DB</h2>
+  <p class="sub">Video never touches a database. It flows over UDP through the SFU and is gone. So only <b>meeting facts</b> are stored: who owns it, who is in it, which SFU hosts it. That is why there are only a few small tables.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/zoom.html" title="zoom architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/zoom.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow Alice into the call, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards show <b>what's in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two joins, one meeting</h2>
+  <p class="sub">The media is fire-and-forget. The races are in the control plane. Step through and watch the key in the middle.</p>
+  <span class="k">Race 1: first two people join an empty meeting at once</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: two people grab the last seat</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>✂️</span><b>Split the planes</b>: boring CRUD for meetings, UDP relay fleets for media.</div>
+    <div><span>🔀</span><b>SFU</b>: one uplink in, N−1 downlinks out, never decodes.</div>
+    <div><span>🎚️</span><b>Simulcast</b>: client sends 3 layers, SFU picks one per viewer.</div>
+    <div><span>🗑️</span><b>Late = lost</b>: UDP, FEC and concealment, no resends past 150ms.</div>
+    <div><span>📡</span><b>Measure, don't guess</b>: client probes RTT to pick the SFU.</div>
+    <div><span>🪜</span><b>Degrade per person</b>: 1080p → 180p → audio only. SFU death = rejoin in seconds.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"The design is the split: a tiny control plane for meetings and presence, and UDP relay fleets for media. SFU beats mesh and MCU because it moves stream copying to the downlink, the direction with spare capacity, and simulcast lets each viewer get the right quality without server transcoding. The 150ms budget means late packets are dropped, not resent. Bad networks degrade per person, and an SFU crash is just a rejoin."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "mtg", label: "Concurrent meetings", min: 100e3, max: 5e6, step: 100e3, value: 1e6, fmt },
+    { id: "avg", label: "Avg people per meeting", min: 2, max: 10, step: 1, value: 4 },
+    { id: "big", label: "Biggest meeting size", min: 2, max: 100, step: 1, value: 50 },
+    { id: "rate", label: "Video bitrate per stream", min: .5, max: 2.5, step: .5, value: 1.5, fmt: x => x + " Mbps" },
+    { id: "node", label: "Egress per SFU node", min: 10, max: 100, step: 10, value: 40, fmt: x => x + " Gbps" },
+  ],
+  compute: v => {
+    const streams = v.mtg * v.avg, down = v.mtg * v.avg * (v.avg - 1);
+    const egressGbps = down * v.rate / 1000, meshUp = (v.big - 1) * v.rate, bigDown = v.big * (v.big - 1), bigGbps = bigDown * v.rate / 1000;
+    return [
+      { v: fmt(streams), l: "uplinks into SFUs", h: "one per person" },
+      { v: fmt(down), l: "downlinks out of SFUs" },
+      { v: (egressGbps / 1000).toFixed(1) + " Tbps", l: "fleet egress", h: "the whole cost model, but splits by meeting" },
+      { v: fmt(egressGbps / v.node), l: "SFU nodes at peak", h: "scale unit = meetings, not QPS" },
+      { v: meshUp.toFixed(1) + " Mbps", l: "mesh uplink per phone (biggest mtg)", h: meshUp > 5 ? "🔥 phones can't upload this → SFU" : "mesh is fine at this size", pct: meshUp / 0.25, hot: meshUp > 5 },
+      { v: fmt(bigDown), l: "downlinks from one big meeting", h: bigGbps > v.node / 2 ? "🔥 " + bigGbps.toFixed(1) + " Gbps: one node can't hold it → chain SFUs" : bigGbps.toFixed(1) + " Gbps, fits one node", pct: bigGbps / v.node * 100, hot: bigGbps > v.node / 2 },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "PostgreSQL", verdict: "yes", tag: "PICK", why: "Meetings, participants and permissions are small, relational CRUD. Unique keys and transactions handle the seat limit. Shard by meeting_id if it ever grows." },
+    { name: "Redis", verdict: "side", tag: "HOT STATE", why: "Which SFU hosts a meeting (<code>SET NX</code>), live presence, join tokens with TTL. Fast and short-lived. Losing it means a rejoin, not lost data." },
+    { name: "S3 / object store", verdict: "side", tag: "RECORDINGS", why: "Recording bot writes video segments here. Cheap, durable, then fed to the normal video pipeline." },
+    { name: "Kafka", verdict: "side", tag: "EVENTS", why: "Join, leave, quality stats go out for billing and analytics. Never on the live media path." },
+    { name: "Any DB for media", verdict: "no", tag: "NO", why: "Media is live packets with a 150ms life. Storing it would add latency for zero value. It flows SFU to client and is gone." },
+    { name: "Cassandra", verdict: "no", tag: "NO", why: "Built for huge write volume. Our control plane writes are tiny, and the seat limit wants a real transaction." },
+  ],
+  tables: [
+    { name: "meetings", store: "PG", short: "one row per meeting", purpose: "The meeting itself: owner, settings, seat cap. Created when Bob schedules it.",
+      cols: [["meeting_id", "BIGINT", "in the join link", "PK"], ["host_id", "BIGINT", "Bob", "FK"], ["max_seats", "INT", "plan limit, e.g. 100", "CHECK"], ["seats_used", "INT", "live count", "CHECK"], ["waiting_room", "BOOL", ""], ["status", "ENUM", "SCHEDULED · LIVE · ENDED"]],
+      rows: [["meeting_id", "host", "max", "used", "status"], ["m42", "bob", "100", "2", "LIVE"], ["m77", "carol", "100", "0", "SCHEDULED"]],
+      note: "<code>CHECK (seats_used &lt;= max_seats)</code> makes the database refuse the 101st person even if app code races." },
+    { name: "participants", store: "PG", short: "who is in", purpose: "One row per person per meeting. The source of truth for the roster and roles.",
+      cols: [["meeting_id", "BIGINT", "", "PK"], ["user_id", "BIGINT", "", "PK"], ["role", "ENUM", "HOST · COHOST · GUEST"], ["state", "ENUM", "WAITING · LIVE · LEFT"], ["joined_at", "TIMESTAMPTZ", ""]],
+      rows: [["meeting", "user", "role", "state"], ["m42", "bob", "HOST", "LIVE"], ["m42", "alice", "GUEST", "LIVE"]],
+      note: "PK <code>(meeting_id, user_id)</code> means a double-click on Join can't make two rows. Index on <code>user_id</code> for \"my meetings\"." },
+    { name: "sfu:{meeting}", store: "Redis", short: "which SFU hosts it", purpose: "Not a table: a Redis key. <code>SET sfu:m42 sfu-mum-3 NX EX 86400</code>. Everyone in a meeting must land on the same SFU.",
+      cols: [["key", "sfu:m42", ""], ["value", "sfu-mum-3", "node id"], ["TTL", "24h", "refreshed while live"]],
+      note: "If Redis loses it, the next joiner sets it again and the others rejoin. Annoying, never data loss." },
+    { name: "presence:{meeting}", store: "Redis", short: "live roster + speaker", purpose: "Hash of who is connected right now, mute state and active speaker. Updated by signaling, read by every client.",
+      cols: [["key", "presence:m42", ""], ["fields", "alice → {mic:on, cam:on}", ""], ["speaker", "alice", "set by SFU audio levels"]],
+      note: "Pure derived state. If lost, clients resend it on reconnect." },
+    { name: "recordings", store: "PG", short: "pointer to video", purpose: "Metadata only. The video sits in S3.",
+      cols: [["recording_id", "BIGINT", "", "PK"], ["meeting_id", "BIGINT", "", "FK"], ["s3_prefix", "TEXT", "s3://rec/m42/"], ["state", "ENUM", "RECORDING · PROCESSING · READY"]],
+      note: "Bot writes 10s segments, so a crash loses seconds, not the whole recording." },
+  ],
+});
+
+/* ───── journey ───── */
+const AP = "📱 Alice's app", PG = "🗄️ Postgres", R = "⚡ Redis", SF = "🔀 SFU", BB = "💻 Bob's screen", S3 = "🪣 S3";
+SD.journey(document.getElementById("journey"), {
+  key: "zoom",
+  hops: [
+    { id: "app", icon: "📱", name: "Alice's app", sub: "sends 3 layers", type: "client", about: {
+        what: "Alice's phone. It captures mic and camera, encodes <b>three versions of her video</b> (1080p, 360p, 180p) and plays everyone else's streams.",
+        why: "The client does the heavy encoding so the server never has to. It also has jitter buffers and echo cancelling, which only make sense on the device.",
+        fails: "Packet loss on her Wi-Fi: small gaps get patched by FEC or loss concealment. Late packets are thrown away, not resent.",
+        analogy: "A singer with three microphones at three volumes. The sound desk picks one per listener." } },
+    { id: "mtg", icon: "📅", name: "Meeting Svc", sub: "auth · tokens", type: "service", about: {
+        what: "The control plane front door. Checks the link and login, applies waiting room rules, and hands out a <b>short-lived join token</b>.",
+        why: "Tiny, boring CRUD. Kept separate from media because its scale and failure modes are about 1000× different.",
+        fails: "Stateless copies behind a load balancer. If it is down, <b>calls already running keep going</b>: media never passes through it.",
+        analogy: "The receptionist. Checks your name, gives you a badge, never sits in the meeting." } },
+    { id: "pg", icon: "🗄️", name: "Postgres", sub: "meetings · roster", type: "db", about: {
+        what: "Stores meetings and participants. The truth for who is allowed in and how many seats are left.",
+        why: "Seat limits and roles need transactions and constraints. The data is small, so one primary plus replicas is plenty.",
+        fails: "Failover in ~20s. New joins wait and retry. <b>Live calls don't notice</b>, because the SFU never reads Postgres.",
+        analogy: "The guest book at the door." } },
+    { id: "assign", icon: "🧭", name: "SFU Assign", sub: "pick a node", type: "special", about: {
+        what: "Picks the SFU for the meeting. First joiner: client <b>probes RTT</b> to 2–3 nearby nodes with headroom and takes the fastest. Later joiners: read <code>sfu:m42</code> from Redis.",
+        why: "Everyone in one meeting must share one SFU. Geo by IP is often wrong (VPNs), so measure instead of guessing.",
+        fails: "Node full or far away: pick the next candidate. Redis key lost: the next joiner sets it again.",
+        analogy: "Picking the checkout queue by actually looking at the lines, not by the sign above them." } },
+    { id: "sig", icon: "🔔", name: "Signaling", sub: "websocket", type: "service", about: {
+        what: "A websocket for small control messages: SDP offer/answer, ICE candidates, mute, layer switches, active speaker.",
+        why: "Control messages are rare and tiny. Media is constant and huge. Different shapes, different pipes.",
+        fails: "Socket drops: reconnect with backoff. <b>Media keeps flowing</b> meanwhile because it runs over UDP to the SFU.",
+        analogy: "Walkie-talkies the stage crew use. The concert continues if one goes silent." } },
+    { id: "sfu", icon: "🔀", name: "SFU", sub: "forwards, no decode", type: "special", about: {
+        what: "Selective Forwarding Unit. Takes <b>one uplink</b> from each person and forwards packets to the other N−1, choosing which simulcast layer each viewer gets. It never decodes video.",
+        why: "Mesh multiplies uploads (scarce). MCU decodes and mixes (CPU heavy, everyone sees the same picture). SFU multiplies downloads, which networks have plenty of.",
+        fails: "Node dies: screens freeze, clients rejoin through the control plane, get a new node, media back in 5–10s. Meeting state survived elsewhere.",
+        analogy: "A post office sorting room. It doesn't open letters, just puts copies in the right boxes." } },
+    { id: "peers", icon: "💻", name: "Bob & others", sub: "N−1 downlinks", type: "client", about: {
+        what: "Everyone else in the call. Each one receives a stream per other person, at the layer that fits their network.",
+        why: "Quality is decided per receiver. Bob on fibre gets 1080p, Carol on 3G gets 180p, from the same uplink.",
+        fails: "Bob's network collapses: SFU drops him to 180p, then audio only. Nobody else is affected.",
+        analogy: "Same TV channel, but each house picks HD or SD based on its antenna." } },
+    { id: "speaker", icon: "🎙️", name: "Active speaker", sub: "audio levels", type: "workers", about: {
+        what: "The SFU reads audio energy on each uplink and emits \"Alice is speaking\" through signaling, about every 100ms.",
+        why: "Clients highlight the speaker and the SFU can send them in higher quality. Cheap, because audio levels are in the packet headers.",
+        fails: "Flicker when two people talk: smooth with a short window. Worst case the wrong tile is highlighted.",
+        analogy: "A chairperson pointing at whoever is talking." } },
+    { id: "rec", icon: "⏺️", name: "Recording bot", sub: "the only mixer", type: "workers", about: {
+        what: "A headless participant that joins like a person, receives all streams, <b>mixes</b> them into one video and writes 10s segments to S3.",
+        why: "The one place MCU-style mixing makes sense. Kept off the live path on its own fleet.",
+        fails: "Bot crashes: start a new one, it rejoins. The meeting never notices. The recording has a gap of a few seconds.",
+        analogy: "A camera operator in the corner. If they trip, the meeting carries on." } },
+  ],
+  initial: {
+    [AP + " › screen"]: "link m42",
+    [PG + " › participants m42"]: "bob (LIVE)",
+    [PG + " › seats_used"]: "1 / 100",
+    [R + " › sfu:m42"]: "sfu-mum-3",
+    [SF + " › Alice uplink"]: "none",
+    [BB + " › sees Alice"]: "nothing",
+    [S3 + " › recording"]: "off",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Alice clicks Bob's link for meeting <b>m42</b>. The app calls Meeting Service.", set: { [AP + " › screen"]: "⏳ joining" } },
+    /*1*/ { hop: "mtg", text: "Meeting Service checks her login, sees the waiting room is off, and issues a <b>join token</b> (valid 60s)." },
+    /*2*/ { hop: "pg", text: "One transaction: <code>seats_used + 1 WHERE seats_used &lt; max</code> and insert Alice into participants.", set: { [PG + " › participants m42"]: "bob, alice (JOINING)", [PG + " › seats_used"]: "2 / 100" } },
+    /*3*/ { hop: "assign", text: "<code>GET sfu:m42</code> → <b>sfu-mum-3</b>, where Bob already is. Alice must use the same node." },
+    /*4*/ { hop: "sig", text: "Websocket opens. SDP offer and answer go back and forth, plus ICE candidates to find a network path." },
+    /*5*/ { hop: "sfu", text: "Alice starts <b>one uplink</b> over UDP with 3 simulcast layers: 1080p, 360p, 180p.", set: { [SF + " › Alice uplink"]: "1080 · 360 · 180 ✓" } },
+    /*6*/ { hop: "sfu", text: "SFU checks Bob's bandwidth estimate: good fibre. It forwards Alice's <b>1080p</b> layer to him. No decoding." },
+    /*7*/ { hop: "peers", text: "Bob sees and hears Alice about <b>120ms</b> after she speaks. Inside the 150ms budget.", set: { [BB + " › sees Alice"]: "1080p ✓" } },
+    /*8*/ { hop: "app", text: "Alice gets Bob's stream on her downlink. She's in the call.", set: { [AP + " › screen"]: "🎥 in call with Bob" } },
+    /*9*/ { hop: "pg", text: "Alice's state flips to LIVE.", set: { [PG + " › participants m42"]: "bob, alice (LIVE)" } },
+    /*10*/{ hop: "speaker", text: "SFU sees high audio energy on Alice's uplink and marks her as the active speaker." },
+    /*11*/{ hop: "sig", text: "\"alice is speaking\" goes out over signaling. Bob's app highlights her tile." },
+    /*12*/{ hop: "rec", text: "Bob hits Record. A bot joins as a hidden participant, mixes the streams and writes 10s segments to S3.", set: { [S3 + " › recording"]: "segments 1..n ✓" } },
+  ],
+  failures: [
+    { id: "token", hop: "mtg", title: "Expired link / waiting room", at: 1, resume: 2, steps: [
+      { hop: "mtg", kind: "bad", text: "Bob turned on the waiting room. Alice gets <b>\"waiting for host\"</b>. Nothing written yet.", set: { [AP + " › screen"]: "⏳ waiting room" } },
+      { hop: "app", kind: "retry", text: "The app keeps a websocket open and waits. No polling storm." },
+      { hop: "mtg", kind: "fix", text: "Bob clicks Admit. Meeting Service issues the join token ↓", set: { [AP + " › screen"]: "⏳ joining" } },
+    ]},
+    { id: "pgdown", hop: "pg", title: "Postgres fails over", at: 2, resume: 2, steps: [
+      { hop: "pg", kind: "bad", text: "Primary dies. Alice's join transaction rolls back: no row, seat count unchanged.", set: { "down:pg": true } },
+      { hop: "peers", kind: "info", text: "<b>Bob's call keeps running.</b> Media never touches Postgres. This is why the planes are split." },
+      { hop: "app", kind: "retry", text: "503 → Alice's app retries after 1s, 2s, 4s with jitter." },
+      { hop: "pg", kind: "fix", text: "Replica promoted in ~20s. The retry goes through ↓", set: { "down:pg": false } },
+    ]},
+    { id: "full", hop: "pg", title: "Meeting is full", at: 2, steps: [
+      { hop: "pg", kind: "bad", text: "<code>UPDATE … WHERE seats_used &lt; max</code> → <b>0 rows</b>. 100 people already in." },
+      { hop: "app", kind: "fix", text: "\"This meeting is full.\" No participant row, no SFU slot used.", set: { [AP + " › screen"]: "✗ meeting full" } },
+    ]},
+    { id: "vpn", hop: "assign", title: "Wrong region (VPN)", at: 3, resume: 4, steps: [
+      { hop: "assign", kind: "bad", text: "Rewind: when Bob opened m42 he was on a VPN. His IP said Amsterdam, so a geo lookup would have picked a node 180ms away." },
+      { hop: "peers", kind: "retry", text: "Bob's client <b>probed RTT</b> to 3 candidates: Amsterdam 180ms, Mumbai 18ms, Chennai 30ms." },
+      { hop: "assign", kind: "fix", text: "It picked Mumbai and saved <code>sfu:m42 = sfu-mum-3</code>. That's why Alice lands there now. <b>Measure, don't guess.</b>" },
+    ]},
+    { id: "sigdrop", hop: "sig", title: "Websocket drops", at: 4, resume: 4, steps: [
+      { hop: "sig", kind: "bad", text: "Alice's socket drops mid-handshake. The SDP answer never arrives.", set: { "down:sig": true } },
+      { hop: "app", kind: "retry", text: "Reconnect with backoff, same join token, resend the offer." },
+      { hop: "sig", kind: "fix", text: "New socket up. Handshake restarts ↓", set: { "down:sig": false } },
+    ]},
+    { id: "udp", hop: "sfu", title: "Office firewall blocks UDP", at: 5, resume: 6, steps: [
+      { hop: "sfu", kind: "bad", text: "ICE checks over UDP all fail. Alice's office only allows HTTPS out." },
+      { hop: "app", kind: "retry", text: "Fall back to <b>TURN over TCP/TLS on port 443</b>. Looks like normal web traffic." },
+      { hop: "sfu", kind: "fix", text: "Uplink flows. A bit more latency, but the call works.", set: { [SF + " › Alice uplink"]: "1080 · 360 · 180 ✓ (TCP)" } },
+    ]},
+    { id: "bob2g", hop: "peers", title: "Bob drops to 2G", at: 7, resume: 8, steps: [
+      { hop: "peers", kind: "bad", text: "Bob walks into a basement. His bandwidth drops to 300 kbps. 1080p stalls.", set: { [BB + " › sees Alice"]: "⏸ stalling" } },
+      { hop: "sfu", kind: "retry", text: "SFU sees his estimate fall and switches him to Alice's <b>180p</b> layer. No transcode needed." },
+      { hop: "peers", kind: "fix", text: "Bob sees Alice small but smooth. If it gets worse: audio only. <b>Audio always wins.</b>", set: { [BB + " › sees Alice"]: "180p ✓" } },
+    ]},
+    { id: "loss", hop: "app", title: "5% packet loss", at: 8, resume: 9, steps: [
+      { hop: "app", kind: "bad", text: "Alice's Wi-Fi drops 5% of packets. Some audio frames go missing." },
+      { hop: "app", kind: "retry", text: "NACK asks for a resend only if it can arrive within the jitter buffer (~40ms). FEC rebuilds some packets." },
+      { hop: "app", kind: "fix", text: "The rest is hidden by loss concealment. <b>Late = dropped, never replayed.</b> TCP would make it worse." },
+    ]},
+    { id: "sfudead", hop: "sfu", title: "SFU node dies", at: 9, resume: 9, steps: [
+      { hop: "sfu", kind: "bad", text: "sfu-mum-3 crashes. Both screens freeze.", set: { "down:sfu": true, [SF + " › Alice uplink"]: "lost", [BB + " › sees Alice"]: "❄️ frozen", [AP + " › screen"]: "❄️ reconnecting", [R + " › sfu:m42"]: "sfu-mum-3 ✗" } },
+      { hop: "app", kind: "retry", text: "No packets for 2s → both apps ask the control plane to rejoin. Same meeting, same roster in Postgres." },
+      { hop: "assign", kind: "fix", text: "Health check marked mum-3 dead. Assign picks <b>sfu-mum-7</b> and swaps the key.", set: { "down:sfu": false, [R + " › sfu:m42"]: "sfu-mum-7" } },
+      { hop: "sfu", kind: "fix", text: "New handshake, uplinks restart. About <b>5–10s gap</b>, nothing lost that mattered.", set: { [SF + " › Alice uplink"]: "1080 · 360 · 180 ✓", [BB + " › sees Alice"]: "1080p ✓", [AP + " › screen"]: "🎥 in call with Bob" } },
+    ]},
+    { id: "flicker", hop: "speaker", title: "Speaker highlight flickers", at: 10, resume: 11, steps: [
+      { hop: "speaker", kind: "bad", text: "Alice and Bob both talk. The highlight jumps between them 10 times a second." },
+      { hop: "speaker", kind: "fix", text: "Smooth over a 300ms window and require a clear lead before switching. Calm UI." },
+    ]},
+    { id: "recdie", hop: "rec", title: "Recording bot crashes", at: 12, steps: [
+      { hop: "rec", kind: "bad", text: "The bot's machine dies mid-meeting.", set: { "down:rec": true, [S3 + " › recording"]: "segments 1..40, gap" } },
+      { hop: "peers", kind: "info", text: "The meeting doesn't notice. The bot was just another participant." },
+      { hop: "rec", kind: "retry", text: "Supervisor sees the heartbeat stop and starts a new bot, which rejoins." },
+      { hop: "rec", kind: "fix", text: "Segments resume. Recording has a ~10s gap, which is why we write small segments.", set: { "down:rec": false, [S3 + " › recording"]: "segments 1..n (10s gap)" } },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "Meeting m42 is empty. <b>Alice in Mumbai and Bob in Delhi</b> click Join at the same instant. Both are \"first\", so both try to pick an SFU. <b>Everyone must land on one node.</b>",
+  lanes: { a: "📱 Alice joins", b: "💻 Bob joins" },
+  row: "Redis · sfu:m42", initial: { value: "empty", "nodes in use": "0" },
+  strategies: [
+    { name: "GET, then SET", tag: "bad", steps: [
+      { lane: "a", text: "<code>GET sfu:m42</code> → empty" },
+      { lane: "b", text: "<code>GET sfu:m42</code> → empty" },
+      { lane: "a", text: "Probes, picks mum-3. <code>SET sfu:m42 mum-3</code>", set: { value: "mum-3", "nodes in use": "1" } },
+      { lane: "b", kind: "bad", text: "Probes, picks del-1. <code>SET sfu:m42 del-1</code> (overwrites!)", set: { value: "del-1", "nodes in use": "2 😱" } },
+    ], verdict: "💥 <b>Split meeting.</b> Alice streams to mum-3, Bob to del-1. They can't see each other. Classic check-then-act gap." },
+    { name: "Hash meeting_id to a node", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>hash(m42) → mum-3</code>", set: { value: "mum-3", "nodes in use": "1" } },
+      { lane: "b", kind: "ok", text: "<code>hash(m42) → mum-3</code>" },
+    ], verdict: "✅ No race: same input, same answer. <b>But</b> it ignores where people are and how busy the node is. A Delhi meeting may land in Singapore." },
+    { name: "Probe + SET NX", tag: "great", steps: [
+      { lane: "a", text: "Probes → mum-3" },
+      { lane: "b", text: "Probes → del-1" },
+      { lane: "a", kind: "ok", text: "<code>SET sfu:m42 mum-3 NX</code> → OK (won)", set: { value: "mum-3", "nodes in use": "1" } },
+      { lane: "b", kind: "retry", text: "<code>SET … NX</code> → nil. Lost the race." },
+      { lane: "b", kind: "ok", text: "<code>GET sfu:m42</code> → mum-3. Joins there." },
+    ], verdict: "🏆 First writer wins atomically, the loser follows. Placement still uses real RTT. <b>This is the answer.</b>" },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Meeting is at <b>99 / 100</b> seats. Carol and Dan click Join at once. <b>Only one gets in.</b>",
+  lanes: { a: "👩 Carol joins", b: "👨 Dan joins" },
+  row: "meetings · m42", initial: { seats_used: "99", lock: null },
+  strategies: [
+    { name: "COUNT, then INSERT", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT seats_used</code> → 99 &lt; 100 ✓" },
+      { lane: "b", text: "<code>SELECT seats_used</code> → 99 &lt; 100 ✓" },
+      { lane: "a", text: "<code>UPDATE seats_used = 100</code>", set: { seats_used: "100" } },
+      { lane: "b", kind: "bad", text: "<code>UPDATE seats_used = 100</code> (stale)", set: { seats_used: "100 (but 101 inside 😱)" } },
+    ], verdict: "💥 101 people in a 100-seat plan, and the counter is wrong. Lost update." },
+    { name: "SELECT … FOR UPDATE", tag: "good", steps: [
+      { lane: "a", text: "Lock row → 99", set: { lock: "👩 Carol" } },
+      { lane: "b", kind: "retry", text: "⏳ blocked on the lock" },
+      { lane: "a", kind: "ok", text: "seats = 100, COMMIT", set: { seats_used: "100", lock: null } },
+      { lane: "b", kind: "ok", text: "Reads 100 → \"meeting full\"" },
+    ], verdict: "✅ Correct. Holds a lock across a round trip. Fine at this low rate." },
+    { name: "Conditional UPDATE", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE … SET seats_used = seats_used + 1 WHERE seats_used &lt; max_seats</code> → 1 row", set: { seats_used: "100" } },
+      { lane: "b", kind: "ok", text: "Same statement → <b>0 rows</b> → \"meeting full\"" },
+    ], verdict: "🏆 Check and write in one statement, with <code>CHECK</code> as the last wall. Same trick as a wallet balance." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "🔀 Topology", bad: "<b>Mesh</b> for everyone. 10 people = 9 uploads per phone. Dead.", good: "<b>MCU</b>: server mixes one picture. Works, but burns CPU and everyone sees the same layout.", great: "<b>SFU</b> for 3+, direct P2P for 1:1. Uplink once, server copies on the downlink." },
+  { name: "🎚️ Bad networks", bad: "Send everyone 1080p. Weak links stall the whole call.", good: "Server transcodes per viewer. Works, costs a fortune in CPU.", great: "<b>Simulcast</b>: client sends 3 layers, SFU picks per viewer. Then audio only as the last rung." },
+  { name: "📦 Packet loss", bad: "TCP: every loss stalls everything behind it. Audio arrives late, which is useless.", good: "UDP with no recovery. Fast but choppy.", great: "UDP + <b>FEC/NACK inside the jitter window</b> + concealment. Late packets are dropped." },
+  { name: "📍 Placement", bad: "Fixed region per account. Travelling users suffer.", good: "Geo by IP. Wrong for VPNs and mobile carriers.", great: "<b>Client probes RTT</b> to 2–3 nodes with headroom and picks the fastest." },
+  { name: "💥 SFU crash", bad: "Meeting state lives in the SFU. Crash = meeting gone.", good: "Hot standby SFU per node. Doubles the fleet cost.", great: "<b>State in the control plane</b>, SFU is disposable. Clients rejoin a new node in 5–10s." },
+  { name: "👥 300+ people", bad: "One giant SFU. It runs out of egress.", good: "Cap meetings at 100.", great: "<b>Cascade SFUs</b>: each node forwards to the others once, then fans out locally. Most viewers watch, few talk." },
+]);
+</script>
+</body>
+</html>

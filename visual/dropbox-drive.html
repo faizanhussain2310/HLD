@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dropbox / Google Drive: interactive system design</title>
+<link rel="stylesheet" href="shared/sd.css">
+</head>
+<body>
+<div class="layout">
+<nav class="rail">
+  <a class="home" href="index.html">← all problems</a>
+  <div class="ttl">📁 Dropbox / Drive</div>
+  <a class="notes" href="dropbox-drive-notes.html">old long-form notes →</a>
+</nav>
+
+<main>
+
+<section class="chapter hero" id="problem" data-title="The problem">
+  <span class="eyebrow">Problem</span>
+  <h1>Alice edits one word.<br>Only 4MB moves, every device agrees.</h1>
+  <p>Storing files is easy. The interview is about <b>chunking, dedupe and sync</b>: upload only what changed, and make every device end up with the same copy.</p>
+  <div class="pills"><span class="pill">⏱ <b>45 min</b> round</span><span class="pill">🎯 core skill: <b>chunk + dedupe + sync log</b></span><span class="pill">🧭 pairs with: whatsapp · google-sheets</span></div>
+</section>
+
+<section class="chapter" id="req" data-title="Requirements">
+  <span class="eyebrow">Phase 1 · 0–5 min</span>
+  <h2>Requirements: ask, then scope</h2>
+  <p class="sub">Say it in one line: <i>"Files land in the cloud and every device ends up with the same copy."</i></p>
+  <div class="grid3">
+    <div class="card"><span class="k" style="color:var(--green)">Must do (functional)</span>
+      <ul class="list"><li data-i="⬆️">Upload / download files</li><li data-i="🔄">Sync across a user's devices: the interesting half</li><li data-i="🔗">Share a file or folder</li><li data-i="🕰️">Version history (30 days)</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--blue)">Must be (non-functional)</span>
+      <ul class="list"><li data-i="🛡️"><b>Never lose a file</b>: this IS the source of truth</li><li data-i="⏳">Eventual consistency across devices (seconds)</li><li data-i="📶">Resumable uploads: mobile networks die mid-GB</li><li data-i="💰">Cheap storage: dedupe is the cost lever</li></ul></div>
+    <div class="card"><span class="k" style="color:var(--red)">Out of scope (say it out loud)</span>
+      <ul class="list"><li data-i="📝">Live co-editing (that's Google Docs)</li><li data-i="🎯">Selective sync</li><li data-i="🔎">Full-text search inside files</li></ul></div>
+  </div>
+  <span class="k" style="margin-top:22px">Questions to ask: tap to flip to the default you propose</span>
+  <div class="flips">
+    <div class="flip"><div><div class="f">Two devices edit the same file offline. Who wins?</div><div class="b">Nobody loses. Keep both: <b>"report (conflicted copy).docx"</b>. Files aren't mergeable.</div></div></div>
+    <div class="flip"><div><div class="f">Max file size?</div><div class="b">Up to ~50GB. Chunking makes size boring; resumable upload makes it safe.</div></div></div>
+    <div class="flip"><div><div class="f">Dedupe across users, or per user only?</div><div class="b">Global saves the most, but leaks "someone has this file". Default: <b>per user</b>, global for public files.</div></div></div>
+    <div class="flip"><div><div class="f">How fast must other devices see a change?</div><div class="b">A few seconds when online. Offline devices catch up on reconnect.</div></div></div>
+  </div>
+</section>
+
+<section class="chapter" id="est" data-title="Estimation">
+  <span class="eyebrow">Phase 2 · 5–10 min</span>
+  <h2>Estimation: the dedupe math is the star</h2>
+  <p class="sub">Drag the sliders. Blobs are big but dumb. The red cards are the real design problems.</p>
+  <div id="est"></div>
+  <div class="callout"><span class="k">The number that shapes the round</span>
+    Blob bytes go to an object store and scale by money, not design. The hard part is <b>metadata</b>: tens of thousands of small, transactional commits a second. That is a real database problem, so you <b>shard it by user</b>. And dedupe decides the bill.</div>
+</section>
+
+<section class="chapter" id="db" data-title="Database">
+  <span class="eyebrow">Phase 3 · data model</span>
+  <h2>Database: two tiers, two kinds of store</h2>
+  <p class="sub">Split the bytes from the facts about them. <b>Blocks</b> are immutable, named by their SHA-256, and live in an object store. <b>Metadata</b> (which blocks make which file, at which revision) lives in sharded Postgres, where commits are atomic. Five metadata tables, because each answers one question: what is the file now, what was it before, which blocks exist, which upload is half done, and how far each device has synced.</p>
+  <div id="schema"></div>
+</section>
+
+<section class="chapter" id="arch" data-title="Architecture">
+  <span class="eyebrow">Big picture · the whole system on one page</span>
+  <h2>Architecture: every box and every call</h2>
+  <p class="sub">The full system before you walk through it. Hover or click a box to focus its calls, use <b>ROUTE</b> to trace between two boxes, and <b>Live</b> to animate the flow. Then scroll down to play it step by step and break it.</p>
+  <iframe class="arch-frame" src="diagrams/dropbox-drive.html" title="dropbox-drive architecture diagram" loading="lazy"></iframe>
+  <a class="arch-open" href="diagrams/dropbox-drive.html" target="_blank">open full screen ↗</a>
+</section>
+
+<section class="chapter" id="flow" data-title="End-to-end flow">
+  <span class="eyebrow">Phase 4 · 10–30 min · the main event</span>
+  <h2>Follow one edit, then break it anywhere</h2>
+  <p class="sub">▶ Play or use ← →. The cards below show <b>what's in each store</b> right now. <b>Click any box</b> to learn what it does and to break it.</p>
+  <div id="journey"></div>
+</section>
+
+<section class="chapter" id="conc" data-title="Concurrency">
+  <span class="eyebrow">Phase 5 · where the round is won</span>
+  <h2>Concurrency: two writers, one file</h2>
+  <p class="sub">Step through tick by tick and watch the row in the middle.</p>
+  <span class="k">Race 1: laptop and phone commit the same file from the same revision</span>
+  <div id="race1"></div>
+  <span class="k" style="margin-top:34px">Race 2: garbage collector vs an upload that dedupes onto the same block</span>
+  <div id="race2"></div>
+</section>
+
+<section class="chapter" id="deep" data-title="Deep dives">
+  <span class="eyebrow">Phase 6 · 30–40 min</span>
+  <h2>Deep dives: Bad → Good → Great</h2>
+  <p class="sub">The interviewer will push on one of these. Pick a topic.</p>
+  <div id="ladder"></div>
+</section>
+
+<section class="chapter" id="recap" data-title="Recap">
+  <span class="eyebrow">Last 60 seconds</span>
+  <h2>Recap</h2>
+  <div class="recap">
+    <div><span>🧱</span><b>Immutable blocks named by hash.</b> Dedupe, caching, versions and resume all fall out of it.</div>
+    <div><span>✂️</span><b>Content-defined chunking</b>: one edited word costs one 4MB block, not the whole file.</div>
+    <div><span>🙋</span><b>Ask, then upload</b>: "which hashes are missing?" Dedupe happens before a byte moves.</div>
+    <div><span>🗃️</span><b>Metadata is the real DB</b>: Postgres sharded by user, commit with <code>WHERE rev = base</code>.</div>
+    <div><span>📜</span><b>Sync = per-user log + device cursor</b>: "give me everything since rev N". Too old? Snapshot, then tail (PSYNC shape).</div>
+    <div><span>🗑️</span><b>GC by refcount</b> with tombstone + grace period. Never delete a block someone might be pointing at.</div>
+  </div>
+  <div class="callout say"><span class="k">Say it like this</span>"Immutability is the load-bearing decision. Files are cut with content-defined chunking into blocks named by SHA-256, and the client asks which hashes are missing before uploading. Metadata lives in Postgres sharded by user, and a commit is a conditional update on the base revision, so conflicts become conflicted copies, never lost edits. Every commit goes to a per-user log, and each device syncs from its cursor: snapshot plus replay the tail, the same shape as the PSYNC replication I built in GoRedis. Blocks are refcounted and GC'd with a grace period."</div>
+</section>
+
+</main>
+</div>
+
+<script src="shared/journey.js"></script>
+<script>
+SD.page();
+
+/* ───── estimation ───── */
+const fmt = n => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : Math.round(n) + "";
+const bytes = b => b >= 1e15 ? (b / 1e15).toFixed(1) + " PB" : b >= 1e12 ? (b / 1e12).toFixed(1) + " TB" : (b / 1e9).toFixed(0) + " GB";
+SD.estimate(document.getElementById("est"), {
+  inputs: [
+    { id: "users", label: "Daily active users", min: 10e6, max: 1000e6, step: 10e6, value: 500e6, fmt },
+    { id: "per", label: "Files saved per user / day", min: .5, max: 6, step: .1, value: 2.4 },
+    { id: "mb", label: "Average file size", min: .1, max: 10, step: .1, value: 1, fmt: x => x + " MB" },
+    { id: "dedupe", label: "Bytes already stored (dedupe hit)", min: 0, max: 90, step: 5, value: 30, fmt: x => x + "%" },
+    { id: "meta", label: "Metadata bytes per commit", min: 200, max: 2000, step: 100, value: 500, fmt: x => x + " B" },
+    { id: "peak", label: "Peak multiplier (Monday 9am)", min: 2, max: 8, step: 1, value: 4, fmt: x => x + "×" },
+  ],
+  compute: v => {
+    const day = v.users * v.per, avg = day / 86400, peak = avg * v.peak;
+    const raw = day * v.mb * 1e6, stored = raw * (1 - v.dedupe / 100), meta = day * v.meta;
+    return [
+      { v: fmt(day), l: "file commits / day" },
+      { v: fmt(peak) + "/s", l: "peak metadata commits", h: "one Postgres primary ≈ 10K writes/s → shard by user", pct: peak / 500, hot: peak > 10000 },
+      { v: bytes(raw), l: "raw upload / day" },
+      { v: bytes(stored), l: "actually stored / day", h: "saved " + bytes(raw - stored) + " a day by dedupe" },
+      { v: bytes(meta), l: "metadata / day", h: meta > 300e9 ? "🔥 a real database problem, unlike the blobs" : "fits easily", pct: meta / 1e10, hot: meta > 300e9 },
+      { v: fmt(peak * v.mb * 1e6 * 8 / 1e9) + " Gbps", l: "peak upload bandwidth", h: "object store + CDN absorb it" },
+    ];
+  },
+});
+
+/* ───── database ───── */
+SD.schema(document.getElementById("schema"), {
+  options: [
+    { name: "PostgreSQL (sharded by user_id)", verdict: "yes", tag: "METADATA", why: "A file commit touches several rows (file, version, block refcounts) and must be atomic. <code>UPDATE … WHERE rev = base</code> detects conflicts. One user = one file tree = one shard, so no cross-shard transactions." },
+    { name: "S3 / object store", verdict: "yes", tag: "BLOCKS", why: "Blocks are immutable blobs keyed by SHA-256. Object stores give 11 nines of durability and cheap bytes. Nothing to update, so nothing to lock." },
+    { name: "Files as DB BLOBs", verdict: "no", tag: "NO", why: "Petabytes in Postgres means huge backups, slow replicas and expensive disks. Keep the DB small and fast; push bytes to object storage." },
+    { name: "Cassandra for metadata", verdict: "no", tag: "NO", why: "No multi-row transactions. A commit that updates the file row but not the refcount leaves garbage or, worse, deletes a live block." },
+    { name: "Kafka", verdict: "side", tag: "EVENT LOG", why: "Per-user change log, partitioned by user_id so one user's revisions stay in order. Devices replay it from their cursor." },
+    { name: "Redis", verdict: "side", tag: "PRESENCE", why: "Which sync server holds each device's websocket, so a change can wake it. Losing it just means devices fall back to polling." },
+  ],
+  tables: [
+    { name: "files", store: "PG", short: "what the file is now", purpose: "One row per path per user. Points at the <b>current</b> version. The <code>rev</code> column is the conflict guard.",
+      cols: [["file_id", "BIGINT", "", "PK"], ["user_id", "BIGINT", "shard key", "FK"], ["path", "TEXT", "/work/report.docx"], ["rev", "BIGINT", "per-user revision of the last commit"], ["current_version", "BIGINT", "", "FK"], ["deleted", "BOOL", "soft delete, history kept"]],
+      rows: [["file_id", "user", "path", "rev"], ["77", "alice", "/work/report.docx", "9"], ["78", "alice", "/work/report (conflicted copy).docx", "10"]],
+      note: "<code>UNIQUE (user_id, path)</code>. Commit = <code>UPDATE files SET rev = :new WHERE file_id = 77 AND rev = :base</code>. 0 rows means someone else committed first." },
+    { name: "file_versions", store: "PG", short: "every past version", purpose: "Append-only. Each commit is an immutable <b>list of block hashes</b>. History is nearly free because versions share blocks.",
+      cols: [["version_id", "BIGSERIAL", "", "PK"], ["file_id", "BIGINT", "", "FK"], ["rev", "BIGINT", ""], ["block_hashes", "CHAR(64)[]", "ordered list = the file"], ["size", "BIGINT", "bytes"], ["device_id", "TEXT", "who wrote it"], ["created_at", "TIMESTAMPTZ", ""]],
+      rows: [["version", "rev", "block_hashes"], ["v1", "8", "a3f9, b7c1, d2e8, c4a0, e9b3, f1d7"], ["v2", "9", "<b>9c5e</b>, b7c1, d2e8, c4a0, e9b3, f1d7"]],
+      note: "Partition by user_id with files. Versions older than the retention window (30 days free) are deleted, which decrements block refcounts." },
+    { name: "blocks", store: "PG", short: "which blocks exist", purpose: "One row per unique block. Answers \"have you got hash X?\" and counts how many versions point at it.",
+      cols: [["hash", "CHAR(64)", "SHA-256 of the content = its address", "PK"], ["size", "INT", "~4MB average"], ["refcount", "INT", "versions using it", "CHECK"], ["tombstoned_at", "TIMESTAMPTZ NULL", "GC mark; blob kept until grace ends"]],
+      rows: [["hash", "refcount", "tombstoned_at"], ["a3f9…", "1", "NULL"], ["9c5e…", "1", "NULL"], ["0bad…", "0", "2026-10-04"]],
+      note: "Refcount changes in the <b>same transaction</b> as the version insert. <code>CHECK (refcount >= 0)</code>. Partial index <code>WHERE refcount = 0</code> feeds GC." },
+    { name: "upload_sessions", store: "PG", short: "half-done uploads", purpose: "A resumable upload. Remembers which blocks are still missing, so a dropped connection resumes instead of restarting. Its id is also the <b>idempotency key</b> for the commit.",
+      cols: [["session_id", "TEXT", "sess_42", "PK"], ["user_id", "BIGINT", "", "FK"], ["file_id", "BIGINT", "", "FK"], ["base_rev", "BIGINT", "rev the edit started from"], ["missing", "CHAR(64)[]", "hashes not yet uploaded"], ["status", "ENUM", "OPEN → COMMITTED | EXPIRED"], ["expires_at", "TIMESTAMPTZ", "24h"]],
+      note: "Retrying a commit with the same session_id returns the first result. Expired sessions leave orphan blocks with refcount 0, which GC cleans." },
+    { name: "device_cursors", store: "PG", short: "how far each device got", purpose: "The high-water mark per device. Sync is just <b>\"give me every change since rev N\"</b>.",
+      cols: [["device_id", "TEXT", "", "PK"], ["user_id", "BIGINT", "", "FK"], ["last_rev", "BIGINT", "acked revision"], ["last_seen", "TIMESTAMPTZ", ""]],
+      rows: [["device", "user", "last_rev"], ["alice-laptop", "alice", "9"], ["alice-phone", "alice", "8"]],
+      note: "A device acks after applying a change. If last_rev is older than what the log still holds, the device does a full resync." },
+    { name: "user-changes", store: "Kafka", short: "the sync log", purpose: "Topic, not a table. One event per commit: <code>(user, path, rev, version_id)</code>. Partitioned by user_id, so one user's changes stay in order.",
+      cols: [["key", "user_id", "keeps order per user"], ["value", "{path, rev, version_id}", "small; blocks fetched separately"], ["retention", "7 days", "older cursors → snapshot resync"]],
+      note: "Published from an <b>outbox</b> row written in the commit transaction, so a crash can't lose or invent a change." },
+    { name: "blocks/{hash}", store: "S3", short: "the bytes", purpose: "The actual 4MB blobs. Key = hash, so the same content is stored once. Immutable, so CDNs can cache it forever.",
+      cols: [["key", "blocks/9c5e…", "content address"], ["body", "~4MB", "compressed, encrypted at rest"]],
+      note: "Uploads go straight to S3 with a presigned URL; our servers never carry the bytes. S3 checks the SHA-256 on write." },
+  ],
+});
+
+/* ───── journey ───── */
+const L = "💻 Laptop", M = "🗃️ Metadata DB", B = "🪣 Block store", K = "📜 Change log", PH = "📱 Phone";
+SD.journey(document.getElementById("journey"), {
+  key: "dropbox-drive",
+  hops: [
+    { id: "app", icon: "💻", name: "Laptop client", sub: "chunks + hashes", type: "client", about: {
+        what: "The desktop app. It watches the folder, cuts changed files into ~4MB blocks with <b>content-defined chunking</b>, and SHA-256 hashes each block.",
+        why: "The client does the heavy lifting so the server only sees hashes first. If nothing new, nothing uploads.",
+        fails: "Laptop crashes or sleeps mid-upload. On restart it rescans changed files and resumes the open upload session.",
+        analogy: "Packing a moving van: you label every box first, then only ship boxes the new house doesn't already have." } },
+    { id: "gw", icon: "🚪", name: "API Gateway", sub: "auth · rate limit", type: "service", about: {
+        what: "Checks the login token and the per-user rate limit, then routes to the metadata service.",
+        why: "One user moving 100K files can't be allowed to flood the shard everyone else on it shares.",
+        fails: "Stateless copies behind a load balancer. Over the limit → 429 + Retry-After; nothing was written, so retrying is safe.",
+        analogy: "The front desk that stops one customer from hogging every counter." } },
+    { id: "meta", icon: "⚙️", name: "Metadata Svc", sub: "dedupe + commit", type: "service", about: {
+        what: "Answers <b>\"which of these hashes are missing?\"</b>, opens upload sessions, and commits the new version.",
+        why: "Dedupe happens here, before a byte moves. It is also the one place that decides conflicts.",
+        fails: "Stateless pods; state lives in Postgres. A crashed pod loses nothing, and the client retries the commit with the same session id.",
+        analogy: "A librarian who checks the catalogue before accepting your donated books." } },
+    { id: "mdb", icon: "🗃️", name: "Metadata DB", sub: "Postgres, per user", type: "db", about: {
+        what: "Files, versions, block refcounts, upload sessions and device cursors. <b>Sharded by user_id.</b>",
+        why: "This is where consistency lives. A commit updates several rows and must be all or nothing.",
+        fails: "Replica promoted in ~20s. In-flight commits roll back cleanly, and clients retry them.",
+        analogy: "The table of contents. The pages (blocks) are useless if the contents page is wrong." } },
+    { id: "blocks", icon: "🪣", name: "Block store", sub: "S3, by hash", type: "db", about: {
+        what: "Object storage holding immutable blocks. The key is the block's SHA-256.",
+        why: "Same content = same key, so it's stored once. Never edited, so no locks and perfect caching.",
+        fails: "S3 is 11 nines durable. An upload that dies halfway is just retried for the missing part.",
+        analogy: "A warehouse where every box is labelled by what's inside. Two identical boxes? Keep one." } },
+    { id: "log", icon: "📜", name: "Change log", sub: "Kafka, per user", type: "queue", about: {
+        what: "Every commit becomes an event <code>(alice, report.docx, rev 9)</code>, in order per user.",
+        why: "Devices replay this log from their cursor. It's event sourcing: the log is the sync.",
+        fails: "Kafka down → the event waits in the outbox table. The commit already succeeded; sync is just late.",
+        analogy: "A diary of every change. Any device can read from the page it last stopped on." } },
+    { id: "sync", icon: "📡", name: "Sync servers", sub: "websockets", type: "workers", about: {
+        what: "Hold a websocket to each online device and push <b>\"wake up, rev 9 exists\"</b>.",
+        why: "Push is fast and cheap. The push carries no data, only a nudge; the device pulls the details.",
+        fails: "A server dies → its devices reconnect to another one. Missing a push is harmless: the cursor remembers where they were.",
+        analogy: "A doorbell. If it breaks, the parcel is still waiting; you just notice later." } },
+    { id: "phone", icon: "📱", name: "Alice's phone", sub: "pulls deltas", type: "client", about: {
+        what: "Another device. Asks for changes since its cursor, fetches only missing blocks, reassembles, then acks the new rev.",
+        why: "Pull from a cursor means a device can be offline for a week and still catch up exactly.",
+        fails: "Offline so long the log was trimmed → full resync: fetch the current file tree, compare hashes, then follow the log.",
+        analogy: "Catching up on a series: you start from the last episode you watched, not from season 1." } },
+    { id: "cdn", icon: "🌍", name: "CDN", sub: "block downloads", type: "cache", about: {
+        what: "Edge caches in front of the block store. Blocks are fetched by hash.",
+        why: "Blocks never change, so they can be cached forever. A popular shared file is served from the edge.",
+        fails: "Edge node down or a corrupt byte → the client checks the hash, then retries another edge or S3 directly.",
+        analogy: "A local branch of the warehouse stocking the popular boxes." } },
+    { id: "gc", icon: "🗑️", name: "Block GC", sub: "refcount sweep", type: "workers", about: {
+        what: "Deletes blocks no version points to anymore (old versions expired, orphan uploads).",
+        why: "Without it, storage only grows. With it done wrong, you delete a live file's block: data loss.",
+        fails: "Two phases: tombstone, wait 7 days, re-check refcount, then delete. A late run is harmless; it just runs again.",
+        analogy: "Clearing the warehouse: tag boxes nobody ordered, wait a week, check again, then bin them." } },
+  ],
+  initial: {
+    [L + " › report.docx"]: "v1 (rev 8)",
+    [M + " › files[report.docx]"]: "rev 8 · a3f9 b7c1 d2e8 c4a0 e9b3 f1d7",
+    [M + " › files[conflicted copy]"]: "none",
+    [M + " › upload_sessions"]: "none",
+    [B + " › blocks"]: "6 blocks",
+    [K + " › alice"]: "… rev 8",
+    [PH + " › report.docx"]: "v1 · cursor rev 8",
+  },
+  happy: [
+    /*0*/ { hop: "app", text: "Alice changes <b>one word</b> in report.docx (24MB). The client re-chunks it with CDC: 6 blocks, and only the first hash changed: <code>9c5e</code>.", set: { [L + " › report.docx"]: "v2 local, not synced" } },
+    /*1*/ { hop: "gw", text: "Gateway checks Alice's token and rate limit. Both pass." },
+    /*2*/ { hop: "meta", text: "Client sends <code>{path, base_rev: 8, hashes: [9c5e, b7c1, …]}</code>. Only hashes, no bytes yet." },
+    /*3*/ { hop: "mdb", text: "<code>SELECT hash FROM blocks WHERE hash IN (…)</code> → 5 of 6 exist. Open session <b>sess_42</b>: missing = [9c5e].", set: { [M + " › upload_sessions"]: "sess_42 · missing 9c5e" } },
+    /*4*/ { hop: "blocks", text: "Laptop PUTs the one 4MB block straight to S3 with a presigned URL. S3 checks the SHA-256. <b>4MB moved, not 24MB.</b>", set: { [B + " › blocks"]: "7 blocks (+9c5e)" } },
+    /*5*/ { hop: "meta", text: "Commit sess_42: every hash now exists, base rev is 8." },
+    /*6*/ { hop: "mdb", text: "One transaction: insert version rev 9, <code>UPDATE files SET rev=9 WHERE rev=8</code> → 1 row, refcount +1 per block, outbox row.", set: { [M + " › files[report.docx]"]: "rev 9 · 9c5e b7c1 d2e8 c4a0 e9b3 f1d7", [M + " › upload_sessions"]: "sess_42 COMMITTED" } },
+    /*7*/ { hop: "app", text: "Laptop shows <b>✓ synced</b>.", set: { [L + " › report.docx"]: "v2 (rev 9) ✓" } },
+    /*8*/ { hop: "log", text: "Outbox relay publishes <code>(alice, report.docx, rev 9)</code> to Alice's partition.", set: { [K + " › alice"]: "… rev 8, rev 9" } },
+    /*9*/ { hop: "sync", text: "Alice's phone is online. Its sync server pushes a tiny nudge: <b>\"rev 9 exists\"</b>." },
+    /*10*/{ hop: "phone", text: "Phone asks <code>changes since rev 8</code> → gets the rev 9 block list. It already has 5 of the 6 blocks." },
+    /*11*/{ hop: "cdn", text: "Phone fetches only <code>9c5e</code> from the CDN by hash, and checks the hash." },
+    /*12*/{ hop: "phone", text: "Phone rebuilds the file, then acks: cursor = rev 9. <b>Both devices agree.</b>", set: { [PH + " › report.docx"]: "v2 · cursor rev 9" } },
+    /*13*/{ hop: "gc", text: "Nightly GC: old block <code>a3f9</code> is still used by v1 (kept 30 days), refcount 1. Nothing deleted." },
+  ],
+  failures: [
+    { id: "appcrash", hop: "app", title: "Laptop crashes before upload", at: 0, resume: 1, steps: [
+      { hop: "app", kind: "bad", text: "Battery dies right after Alice saves. Nothing left the laptop." },
+      { hop: "app", kind: "retry", text: "On boot the client compares files against its local index (path, mtime, hashes) and finds report.docx changed." },
+      { hop: "app", kind: "fix", text: "Re-chunks it: same CDC cut points, same hashes. The flow starts again ↓", set: { [L + " › report.docx"]: "v2 local, not synced" } },
+    ]},
+    { id: "ratelimit", hop: "gw", title: "Sync storm: rate-limited", at: 1, resume: 2, steps: [
+      { hop: "gw", kind: "bad", text: "Alice just moved a folder with 100K files. Her client hits the per-user limit → <b>429 + Retry-After</b>." },
+      { hop: "app", kind: "retry", text: "Client batches: one commit per folder move, not 100K. Waits, then retries." },
+      { hop: "gw", kind: "fix", text: "Under the limit. Her shard neighbours never noticed. Forward ↓" },
+    ]},
+    { id: "uploaddrop", hop: "blocks", title: "Upload dies halfway", at: 4, resume: 5, steps: [
+      { hop: "blocks", kind: "bad", text: "Wi-Fi drops at 60% of the block upload. S3 got parts 1–3 of 5.", set: { "down:blocks": true } },
+      { hop: "mdb", kind: "info", text: "Nothing committed. sess_42 still says missing 9c5e, and the file is still rev 8." },
+      { hop: "app", kind: "retry", text: "Network back. Client asks S3 which parts landed, then sends <b>only parts 4–5</b>.", set: { "down:blocks": false } },
+      { hop: "blocks", kind: "fix", text: "S3 completes the multipart upload and the hash matches.", set: { [B + " › blocks"]: "7 blocks (+9c5e)" } },
+    ]},
+    { id: "metacrash", hop: "meta", title: "Metadata pod crashes before commit", at: 5, resume: 6, steps: [
+      { hop: "meta", kind: "bad", text: "The pod dies after the block landed but before the commit. Block 9c5e sits in S3 with no version pointing at it.", set: { "down:meta": true } },
+      { hop: "app", kind: "retry", text: "Client times out and retries <code>commit(sess_42)</code> on another pod.", set: { "down:meta": false } },
+      { hop: "meta", kind: "fix", text: "Same session id = idempotent. sess_42 is still OPEN, so the commit goes ahead ↓ (Had the session expired, GC would remove the orphan block.)" },
+    ]},
+    { id: "dbfail", hop: "mdb", title: "Metadata DB fails over", at: 6, resume: 7, steps: [
+      { hop: "mdb", kind: "bad", text: "The shard's primary dies mid-commit. The transaction rolls back: still rev 8, no half-written version.", set: { "down:mdb": true } },
+      { hop: "app", kind: "retry", text: "503 → client retries <code>commit(sess_42)</code> with backoff: 0.5s, 1s, 2s." },
+      { hop: "mdb", kind: "fix", text: "Replica promoted (~20s). The commit runs again and succeeds.", set: { "down:mdb": false, [M + " › files[report.docx]"]: "rev 9 · 9c5e b7c1 d2e8 c4a0 e9b3 f1d7", [M + " › upload_sessions"]: "sess_42 COMMITTED" } },
+    ]},
+    { id: "conflict", hop: "mdb", title: "Phone edited the same file offline", at: 6, steps: [
+      { hop: "mdb", kind: "bad", text: "The phone edited report.docx on a plane and committed rev 9 first. Laptop's <code>UPDATE … WHERE rev = 8</code> → <b>0 rows</b>.", set: { [M + " › files[report.docx]"]: "rev 9 · phone's edit", [PH + " › report.docx"]: "phone's edit · cursor rev 9", [K + " › alice"]: "… rev 8, rev 9 (phone)" } },
+      { hop: "meta", kind: "info", text: "Files can't be merged safely. <b>Never drop either edit.</b>" },
+      { hop: "mdb", kind: "fix", text: "Save the laptop's version as a new file, rev 10: <b>report (conflicted copy from laptop).docx</b>. Same blocks, no re-upload.", set: { [M + " › files[conflicted copy]"]: "rev 10 · laptop's edit", [M + " › upload_sessions"]: "sess_42 COMMITTED", [K + " › alice"]: "… rev 9 (phone), rev 10 (copy)" } },
+      { hop: "app", kind: "fix", text: "Laptop pulls rev 9 and keeps both files. Alice decides.", set: { [L + " › report.docx"]: "phone's edit + conflicted copy" } },
+      { hop: "phone", kind: "fix", text: "Phone pulls rev 10 and gets the copy too. Both devices agree.", set: { [PH + " › report.docx"]: "own edit + conflicted copy · cursor rev 10" } },
+    ]},
+    { id: "kafkadown", hop: "log", title: "Change log down", at: 8, resume: 9, steps: [
+      { hop: "log", kind: "bad", text: "Kafka is down, so the relay can't publish rev 9.", set: { "down:log": true } },
+      { hop: "mdb", kind: "info", text: "Fine: the event sits in the <b>outbox</b>, written in the commit transaction. Laptop already shows ✓." },
+      { hop: "log", kind: "fix", text: "Relay retries and publishes. Devices ignore a rev they already have, so a double publish is harmless.", set: { "down:log": false, [K + " › alice"]: "… rev 8, rev 9" } },
+    ]},
+    { id: "syncdown", hop: "sync", title: "Sync server crashes", at: 9, resume: 10, steps: [
+      { hop: "sync", kind: "bad", text: "The server holding the phone's websocket dies. The nudge is never sent.", set: { "down:sync": true } },
+      { hop: "phone", kind: "retry", text: "Phone sees the socket close and reconnects to another server, with jitter so 1M phones don't reconnect at once.", set: { "down:sync": false } },
+      { hop: "sync", kind: "fix", text: "On every reconnect the phone asks \"anything since rev 8?\" anyway. The push was only a shortcut ↓" },
+    ]},
+    { id: "offline", hop: "phone", title: "Phone offline for months", at: 10, resume: 11, steps: [
+      { hop: "phone", kind: "bad", text: "Phone was off for 3 months. The log keeps 7 days, so <b>rev 8 is gone from it</b>." },
+      { hop: "meta", kind: "retry", text: "Server answers \"cursor too old\". Phone asks for a <b>snapshot</b>: the current file tree with block lists." },
+      { hop: "phone", kind: "fix", text: "Phone diffs hashes locally: report.docx needs only 9c5e. Then it follows the log from the snapshot's rev. <b>The PSYNC full resync shape.</b>" },
+    ]},
+    { id: "badblock", hop: "cdn", title: "CDN serves a bad block", at: 11, resume: 12, steps: [
+      { hop: "cdn", kind: "bad", text: "The edge node is flaky and returns a truncated block. The phone's SHA-256 doesn't match 9c5e.", set: { "down:cdn": true } },
+      { hop: "phone", kind: "retry", text: "Phone throws it away and fetches <code>blocks/9c5e</code> from another edge, or S3 directly." },
+      { hop: "cdn", kind: "fix", text: "Hash matches. <b>The name is the checksum</b>, so a bad byte can never be saved.", set: { "down:cdn": false } },
+    ]},
+    { id: "gcrace", hop: "gc", title: "GC nearly deletes a live block", at: 13, steps: [
+      { hop: "gc", kind: "bad", text: "Block 0bad had refcount 0. At that moment, Bob's upload dedupes onto it and commits." },
+      { hop: "gc", kind: "info", text: "A week ago, GC only <b>tombstoned</b> it. The blob is still in S3." },
+      { hop: "mdb", kind: "fix", text: "Bob's commit sets refcount 1 and clears the tombstone, in one transaction." },
+      { hop: "gc", kind: "fix", text: "Grace period ends. GC re-checks: <code>DELETE … WHERE refcount = 0 AND tombstoned_at &lt; now() - 7d</code> → 0 rows. Block kept." },
+    ]},
+  ],
+});
+
+/* ───── concurrency ───── */
+SD.race(document.getElementById("race1"), {
+  setup: "report.docx is at <b>rev 8</b>. The laptop and the phone each edited it from rev 8 and commit at the same instant.",
+  lanes: { a: "💻 Laptop: commit edit A", b: "📱 Phone: commit edit B" },
+  row: "files · report.docx", initial: { rev: "8", content: "v1", lock: null },
+  strategies: [
+    { name: "Blind overwrite", tag: "bad", steps: [
+      { lane: "a", text: "<code>UPDATE files SET rev = 9, version = A</code>", set: { rev: "9", content: "edit A" } },
+      { lane: "b", kind: "bad", text: "<code>UPDATE files SET rev = 9, version = B</code>", set: { content: "edit B" } },
+      { lane: "a", kind: "ok", text: "Laptop shows ✓" },
+      { lane: "b", kind: "bad", text: "Phone shows ✓ 😱" },
+    ], verdict: "💥 <b>Edit A is silently gone.</b> Both devices were told \"saved\". This is the lost update." },
+    { name: "Last writer wins by clock", tag: "bad", steps: [
+      { lane: "a", text: "Commit with laptop time 10:00:05", set: { rev: "9", content: "edit A" } },
+      { lane: "b", kind: "bad", text: "Phone clock is 2 min slow: 09:58:07 → older, <b>dropped</b>" },
+      { lane: "b", kind: "bad", text: "Phone shows ✓ anyway" },
+    ], verdict: "💥 Still loses an edit, and now it depends on <b>clock skew</b>. Phone clocks lie." },
+    { name: "Lock the file first", tag: "good", steps: [
+      { lane: "a", text: "<code>SELECT … FOR UPDATE</code> → rev 8, locked", set: { lock: "💻 laptop" } },
+      { lane: "b", kind: "retry", text: "<code>SELECT … FOR UPDATE</code> → ⏳ waits" },
+      { lane: "a", kind: "ok", text: "8 = base ✓ → rev 9 → COMMIT", set: { rev: "9", content: "edit A", lock: null } },
+      { lane: "b", kind: "ok", text: "Reads rev 9 ≠ base 8 → conflict detected", set: { lock: "📱 phone" } },
+      { lane: "b", kind: "ok", text: "Save as conflicted copy → COMMIT", set: { lock: null } },
+    ], verdict: "✅ Correct. But it holds a lock across a read and a write, and a slow client keeps others waiting." },
+    { name: "Conditional UPDATE on base rev", tag: "great", steps: [
+      { lane: "a", kind: "ok", text: "<code>UPDATE files SET rev = 9 WHERE id = 77 AND rev = 8</code> → <b>1 row</b>", set: { rev: "9", content: "edit A", lock: "💻 (µs)" } },
+      { lane: "b", kind: "retry", text: "Same statement waits µs for the laptop's commit", set: { lock: null } },
+      { lane: "b", kind: "ok", text: "Re-checks <code>rev = 8</code> on the fresh row → <b>0 rows</b>" },
+      { lane: "b", kind: "ok", text: "Insert <b>report (conflicted copy).docx</b> at rev 10", set: { content: "edit A + conflicted copy B" } },
+    ], verdict: "🏆 Check and write in one statement. No edit is ever lost; the human picks. <b>This is what Dropbox ships.</b>" },
+  ],
+});
+
+SD.race(document.getElementById("race2"), {
+  setup: "Block <code>0bad</code> has refcount 0 because its last version expired. GC runs at the same moment Bob uploads a file containing the exact same block.",
+  lanes: { a: "🗑️ GC worker", b: "⬆️ Bob's upload" },
+  row: "blocks · 0bad", initial: { refcount: "0", blob: "in S3", tombstone: "none" },
+  strategies: [
+    { name: "Delete when refcount = 0", tag: "bad", steps: [
+      { lane: "a", text: "<code>SELECT … WHERE refcount = 0</code> → 0bad" },
+      { lane: "b", text: "\"Have 0bad?\" → yes, skip upload" },
+      { lane: "a", kind: "bad", text: "Delete blob from S3 + delete row", set: { blob: "deleted" } },
+      { lane: "b", kind: "bad", text: "Commit Bob's file pointing at 0bad", set: { refcount: "1" } },
+    ], verdict: "💥 Bob's file points at a block that no longer exists. <b>Silent data loss</b>, found months later." },
+    { name: "Conditional delete", tag: "good", steps: [
+      { lane: "a", kind: "ok", text: "<code>DELETE FROM blocks WHERE hash = 0bad AND refcount = 0</code> → 1 row, then delete blob", set: { blob: "deleted" } },
+      { lane: "b", kind: "bad", text: "Commit: <code>UPDATE blocks SET refcount = refcount + 1 WHERE hash = 0bad</code> → 0 rows" },
+      { lane: "b", kind: "retry", text: "Server says \"0bad missing\" → Bob re-uploads it", set: { blob: "in S3", refcount: "1" } },
+    ], verdict: "✅ Correct: the commit can't point at a missing row. Cost: an occasional re-upload, and the S3 delete still happens after the row check." },
+    { name: "Tombstone + grace period", tag: "great", steps: [
+      { lane: "a", text: "Mark only: <code>tombstoned_at = now()</code>. Blob stays.", set: { tombstone: "Oct 4" } },
+      { lane: "b", kind: "ok", text: "Dedupe hit → commit: refcount + 1, tombstone cleared", set: { refcount: "1", tombstone: "none" } },
+      { lane: "a", kind: "ok", text: "7 days later: <code>DELETE … WHERE refcount = 0 AND tombstoned_at &lt; now() - 7d</code> → 0 rows" },
+    ], verdict: "🏆 Nothing is deleted while anyone could still be pointing at it. A week of extra storage buys <b>zero risk of losing a file</b>." },
+  ],
+});
+
+/* ───── deep dives ───── */
+SD.ladder(document.getElementById("ladder"), [
+  { name: "✂️ Chunking", bad: "Upload the whole file every time. One word = 1GB re-upload.", good: "Fixed 4MB chunks. Fine until you insert a byte at the start: every boundary shifts and <b>no block matches v1</b>.", great: "<b>Content-defined chunking</b> (Rabin rolling hash). Cut points follow the content, so one edit changes one block." },
+  { name: "🧬 Dedupe", bad: "Upload, then check for duplicates. The bytes already moved.", good: "Hash blocks on the client and <b>ask which are missing</b> before uploading.", great: "Per-user dedupe by default, global only for public files. Global dedupe leaks \"someone has this file\" through timing." },
+  { name: "🗃️ Metadata scale", bad: "One global file tree in one DB. Hits its write ceiling fast.", good: "Shard by path hash. Spreads load, but a folder move becomes a cross-shard transaction.", great: "<b>Shard by user_id.</b> One user's tree on one shard, atomic commits, per-user throttling for hot users." },
+  { name: "🔄 Sync", bad: "Devices poll and re-list whole folders every minute.", good: "Push the change itself to online devices. Offline devices miss it.", great: "<b>Per-user log + device cursor.</b> Push only a nudge; device pulls \"since rev N\". Too old → snapshot, then tail (PSYNC)." },
+  { name: "⚔️ Conflicts", bad: "Last write wins. One edit silently vanishes.", good: "Lock files while editing. Breaks the moment a device goes offline.", great: "<b>Commit with WHERE rev = base</b>; on 0 rows save a conflicted copy. Merge only for mergeable formats." },
+  { name: "🗑️ Versions + GC", bad: "Store a full copy per version. Storage explodes.", good: "Versions are block lists; delete blocks when refcount hits 0. Races with dedupe.", great: "Refcount in the commit transaction, <b>tombstone + 7-day grace</b>, re-check before delete." },
+]);
+</script>
+</body>
+</html>
